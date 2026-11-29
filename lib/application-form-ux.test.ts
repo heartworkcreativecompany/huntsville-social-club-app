@@ -239,7 +239,7 @@ describe('review preview notice', () => {
       'Review your public name, About Me, details, and photos before you submit.'
     )
     expect(APPLICATION_REVIEW_PREVIEW_NOTICE).toBe(
-      'Your profile will stay private until your identity has been verified and membership is approved. Review your public facing profile preview below. This is how other members will see you in the directory.'
+      'Your profile stays private until membership is approved. Only approved members can see the member directory. You must verify your identity before you can send or receive message requests. Review your public facing profile preview below. This is how other members will see you in the directory.'
     )
     expect(source).toContain('APPLICATION_REVIEW_PREVIEW_NOTICE')
     expect(collapsedFormSource()).toContain(
