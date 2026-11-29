@@ -7,7 +7,7 @@ export const APPLICATION_PAGE_SUBMITTED_INTRO =
   'Review what you submitted. Track verification and review progress on your status page.'
 
 export const APPLICATION_REVIEW_PREVIEW_NOTICE =
-  'Your profile will stay private until your identity has been verified and membership is approved. Review your public facing profile preview below. This is how other members will see you in the directory.'
+  'Your profile stays private until membership is approved. Only approved members can see the member directory. You must verify your identity before you can send or receive message requests. Review your public facing profile preview below. This is how other members will see you in the directory.'
 
 export const APPLICATION_FORM_INTRO =
   'We only accept real people that have been verified by our administrative staff. Provide only accurate information that can be verified or your application will be rejected or returned for changes. Fields marked as required must be complete before submission. Optional fields do not block approval if left empty, but they do help your profile stand out to future connections.'
