@@ -42,6 +42,14 @@ export default function CodeOfConductPage() {
       </p>
 
       <h2 className="text-display text-lg font-semibold">
+        Follow the law
+      </h2>
+      <p>
+        Members may not use the platform for any illegal activity or in
+        violation of applicable law.
+      </p>
+
+      <h2 className="text-display text-lg font-semibold">
         What is not allowed
       </h2>
       <p>
@@ -92,7 +100,7 @@ export default function CodeOfConductPage() {
         right away.
       </p>
 
-      <p className="text-xs">Last updated: November 16, 2026</p>
+      <p className="text-xs">Last updated: December 1, 2026</p>
     </LegalPageShell>
   )
 }
