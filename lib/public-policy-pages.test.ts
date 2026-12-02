@@ -19,6 +19,7 @@ import { SUPPORT_EMAIL } from '@/lib/site'
 
 const repoRoot = join(__dirname, '..')
 const LAST_UPDATED = 'Last updated: November 16, 2026'
+const CONDUCT_LAST_UPDATED = 'Last updated: December 1, 2026'
 const REFUND_LAST_UPDATED = 'Last updated: November 11, 2026'
 const DASH_CHARACTERS = /[\u2013\u2014]/
 const AIDING_ABUSE = 'Aiding, abetting, or encouraging abuse of any person'
@@ -88,7 +89,11 @@ describe('public dating policy pages', () => {
       const main = pageMain(html)
       expect(main.match(/<h1[\s>]/g)).toHaveLength(1)
       expect(main).toContain(
-        name === 'refund policy' ? REFUND_LAST_UPDATED : LAST_UPDATED
+        name === 'refund policy'
+          ? REFUND_LAST_UPDATED
+          : name === 'code of conduct'
+            ? CONDUCT_LAST_UPDATED
+            : LAST_UPDATED
       )
       expect(main).not.toMatch(DASH_CHARACTERS)
       expect(main).toContain(`mailto:${SUPPORT_EMAIL}`)
@@ -135,6 +140,14 @@ describe('public dating policy pages', () => {
     expect(main).toContain('safety threats right away')
     expect(main).toContain('not a sexual')
     expect(main).toContain('hook-up')
+  })
+
+  it('requires members to follow the law on the code of conduct', () => {
+    const main = pageMain(conduct)
+    expect(main).toContain('Follow the law')
+    expect(main).toContain(
+      'Members may not use the platform for any illegal activity or in violation of applicable law.'
+    )
   })
 
   it('explains meeting safety, scams, reporting, and emergencies', () => {
