@@ -1,0 +1,475 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { Database } from '@/lib/database.types'
+import { grantsForBenefitPackage } from '@/lib/circle-benefit-packages'
+import {
+  currentComplimentaryWindow,
+  ensureComplimentaryEntitlementCycle,
+  endComplimentaryEntitlementCycle,
+  syncComplimentaryEntitlementCycles,
+} from '@/lib/complimentary-entitlement-cycles'
+
+type Cycle = {
+  id: string
+  user_id: string
+  product_tier: 'inner_circle' | 'elite_circle'
+  period_start: string
+  period_end: string
+  credits_granted: number
+  credits_used: number
+  guest_invites_granted: number
+  guest_invites_used: number
+  circle_social_credits_granted: number | null
+  circle_social_credits_used: number
+  is_active: boolean
+}
+
+type OverrideRow = {
+  id: string
+  user_id: string
+  tier: 'inner_circle' | 'elite_circle'
+  starts_at: string
+  expires_at: string | null
+  revoked_at: string | null
+}
+
+function seconds(iso: string) {
+  return Math.floor(Date.parse(iso) / 1000)
+}
+
+function createHarness(input: {
+  profiles: Record<string, { membership_billing: unknown }>
+  overrides?: OverrideRow[]
+}) {
+  const cycles: Cycle[] = []
+  let rpcCalls = 0
+  let nextId = 0
+  const client = {
+    async rpc(name: string, args: Record<string, unknown>) {
+      if (name !== 'replace_membership_entitlement_cycle') {
+        return { data: null, error: { message: 'unknown rpc' } }
+      }
+      rpcCalls += 1
+      const userId = String(args.p_user_id)
+      const periodStart = String(args.p_period_start)
+      const active = cycles.find((cycle) => cycle.user_id === userId && cycle.is_active)
+      if (active && seconds(active.period_start) >= seconds(periodStart)) {
+        return { data: active, error: null }
+      }
+      for (const cycle of cycles) {
+        if (cycle.user_id === userId && cycle.is_active) cycle.is_active = false
+      }
+      const row: Cycle = {
+        id: `cycle-${++nextId}`,
+        user_id: userId,
+        product_tier: args.p_product_tier as Cycle['product_tier'],
+        period_start: periodStart,
+        period_end: String(args.p_period_end),
+        credits_granted: Number(args.p_credits_granted),
+        credits_used: 0,
+        guest_invites_granted: Number(args.p_guest_invites_granted),
+        guest_invites_used: 0,
+        circle_social_credits_granted:
+          args.p_circle_social_credits_granted == null
+            ? null
+            : Number(args.p_circle_social_credits_granted),
+        circle_social_credits_used: 0,
+        is_active: true,
+      }
+      cycles.push(row)
+      return { data: row, error: null }
+    },
+    from(table: string) {
+      const filters: Record<string, unknown> = {}
+      const query = {
+        select() {
+          return query
+        },
+        eq(column: string, value: unknown) {
+          filters[column] = value
+          return query
+        },
+        in(column: string, value: unknown) {
+          filters[column] = value
+          return query
+        },
+        order() {
+          return query
+        },
+        limit() {
+          return query
+        },
+        range(from: number, to: number) {
+          return Promise.resolve({
+            data: (input.overrides ?? []).slice(from, to + 1),
+            error: null,
+          })
+        },
+        maybeSingle() {
+          if (table === 'profiles') {
+            return Promise.resolve({
+              data: input.profiles[String(filters.id)] ?? null,
+              error: null,
+            })
+          }
+          const row = cycles.find(
+            (cycle) => cycle.user_id === filters.user_id && cycle.is_active
+          )
+          return Promise.resolve({ data: row ?? null, error: null })
+        },
+        update(patch: { is_active: boolean }) {
+          return {
+            eq(_column: string, userId: string) {
+              return {
+                eq() {
+                  for (const cycle of cycles) {
+                    if (cycle.user_id === userId && cycle.is_active) {
+                      cycle.is_active = patch.is_active
+                    }
+                  }
+                  return Promise.resolve({ error: null })
+                },
+              }
+            },
+          }
+        },
+        then(
+          resolve: (value: { data: unknown; error: null }) => unknown,
+          reject?: (reason: unknown) => unknown
+        ) {
+          if (table === 'profiles') {
+            const ids = (filters.id as string[]) ?? []
+            return Promise.resolve({
+              data: ids
+                .map((id) => ({ id, ...input.profiles[id] }))
+                .filter((row) => row.membership_billing !== undefined),
+              error: null,
+            }).then(resolve, reject)
+          }
+          return Promise.resolve({ data: [], error: null }).then(resolve, reject)
+        },
+      }
+      return query
+    },
+  }
+  return {
+    cycles,
+    rpcCalls: () => rpcCalls,
+    client: client as unknown as SupabaseClient<Database>,
+  }
+}
+
+const NOW = new Date('2026-12-03T18:00:00.000Z')
+const ELITE_START = '2026-09-15T15:44:21.292Z'
+
+describe('complimentary entitlement cycles', () => {
+  it('grant creates one elite_new cycle and a retry does not add another', async () => {
+    const harness = createHarness({
+      profiles: {
+        'member-1': { membership_billing: { tier: 'member', subscription_status: 'cancelled' } },
+      },
+    })
+
+    const first = await ensureComplimentaryEntitlementCycle(harness.client, {
+      userId: 'member-1',
+      tier: 'elite_circle',
+      startsAt: ELITE_START,
+      expiresAt: null,
+      now: NOW,
+    })
+    const second = await ensureComplimentaryEntitlementCycle(harness.client, {
+      userId: 'member-1',
+      tier: 'elite_circle',
+      startsAt: ELITE_START,
+      expiresAt: null,
+      now: NOW,
+    })
+
+    expect(grantsForBenefitPackage('elite_new')).toMatchObject({
+      premiumCredits: 1,
+      circleSocialCredits: 2,
+      guestInvites: 0,
+    })
+    expect(first.status).toBe('started')
+    expect(second.status).toBe('kept')
+    expect(harness.cycles.filter((cycle) => cycle.is_active)).toHaveLength(1)
+    expect(harness.cycles[0]).toMatchObject({
+      product_tier: 'elite_circle',
+      period_start: '2026-11-15T15:44:21.292Z',
+      period_end: '2026-12-15T15:44:21.292Z',
+      credits_granted: 1,
+      guest_invites_granted: 0,
+      circle_social_credits_granted: 2,
+    })
+    expect(harness.rpcCalls()).toBe(1)
+  })
+
+  it('creates an inner_new cycle with zero grants', async () => {
+    const harness = createHarness({
+      profiles: {
+        'member-1': { membership_billing: { subscription_status: 'none' } },
+      },
+    })
+    await ensureComplimentaryEntitlementCycle(harness.client, {
+      userId: 'member-1',
+      tier: 'inner_circle',
+      startsAt: ELITE_START,
+      expiresAt: null,
+      now: NOW,
+    })
+    expect(harness.cycles[0]).toMatchObject({
+      product_tier: 'inner_circle',
+      credits_granted: 0,
+      guest_invites_granted: 0,
+      circle_social_credits_granted: 0,
+    })
+  })
+
+  it('starts a new period when the complimentary tier changes', async () => {
+    const harness = createHarness({
+      profiles: {
+        'member-1': { membership_billing: { subscription_status: 'none' } },
+      },
+    })
+    await ensureComplimentaryEntitlementCycle(harness.client, {
+      userId: 'member-1',
+      tier: 'inner_circle',
+      startsAt: ELITE_START,
+      expiresAt: null,
+      now: NOW,
+    })
+    const changed = await ensureComplimentaryEntitlementCycle(harness.client, {
+      userId: 'member-1',
+      tier: 'elite_circle',
+      startsAt: ELITE_START,
+      expiresAt: null,
+      tierChanged: true,
+      now: NOW,
+    })
+
+    const active = harness.cycles.filter((cycle) => cycle.is_active)
+    expect(changed.status).toBe('started')
+    expect(active).toHaveLength(1)
+    expect(active[0]).toMatchObject({
+      product_tier: 'elite_circle',
+      period_start: NOW.toISOString(),
+      credits_granted: 1,
+      circle_social_credits_granted: 2,
+      guest_invites_granted: 0,
+    })
+    expect(active[0]?.period_start).not.toBe('2026-11-15T15:44:21.292Z')
+    expect(harness.cycles.filter((cycle) => !cycle.is_active)).toHaveLength(1)
+  })
+
+  it('renews after a tier-change period ends instead of keeping the ended cycle', async () => {
+    const harness = createHarness({
+      profiles: {
+        'member-1': { membership_billing: { subscription_status: 'none' } },
+      },
+    })
+    harness.cycles.push({
+      id: 'tier-change-cycle',
+      user_id: 'member-1',
+      product_tier: 'elite_circle',
+      period_start: '2026-02-01T00:00:00.000Z',
+      period_end: '2026-03-01T00:00:00.000Z',
+      credits_granted: 1,
+      credits_used: 0,
+      guest_invites_granted: 0,
+      guest_invites_used: 0,
+      circle_social_credits_granted: 2,
+      circle_social_credits_used: 0,
+      is_active: true,
+    })
+
+    const renewed = await ensureComplimentaryEntitlementCycle(harness.client, {
+      userId: 'member-1',
+      tier: 'elite_circle',
+      startsAt: '2026-01-31T00:00:00.000Z',
+      expiresAt: null,
+      now: new Date('2026-03-01T00:00:00.000Z'),
+    })
+
+    const active = harness.cycles.filter((cycle) => cycle.is_active)
+    expect(renewed.status).toBe('started')
+    expect(active).toHaveLength(1)
+    expect(active[0]).toMatchObject({
+      period_start: '2026-03-01T00:00:00.000Z',
+      credits_granted: 1,
+      circle_social_credits_granted: 2,
+      guest_invites_granted: 0,
+    })
+    expect(active[0]?.period_start).not.toBe('2026-01-31T00:00:00.000Z')
+    expect(harness.cycles.find((cycle) => cycle.id === 'tier-change-cycle')?.is_active).toBe(
+      false
+    )
+  })
+
+  it('ends the active cycle when complimentary access is revoked', async () => {
+    const harness = createHarness({
+      profiles: {
+        'member-1': { membership_billing: { subscription_status: 'none' } },
+      },
+    })
+    await ensureComplimentaryEntitlementCycle(harness.client, {
+      userId: 'member-1',
+      tier: 'elite_circle',
+      startsAt: ELITE_START,
+      expiresAt: null,
+      now: NOW,
+    })
+    const ended = await endComplimentaryEntitlementCycle(harness.client, {
+      userId: 'member-1',
+      now: NOW,
+    })
+    expect(ended.status).toBe('ended')
+    expect(harness.cycles.every((cycle) => cycle.is_active === false)).toBe(true)
+  })
+
+  it('opens the current window, skips a paid Circle subscription, and ends an expired override', async () => {
+    const harness = createHarness({
+      profiles: {
+        'comp-member': { membership_billing: { subscription_status: 'cancelled' } },
+        'paid-member': {
+          membership_billing: {
+            tier: 'elite_circle',
+            subscription_status: 'active',
+          },
+        },
+        'expired-member': { membership_billing: { subscription_status: 'none' } },
+      },
+      overrides: [
+        {
+          id: 'override-comp',
+          user_id: 'comp-member',
+          tier: 'elite_circle',
+          starts_at: ELITE_START,
+          expires_at: null,
+          revoked_at: null,
+        },
+        {
+          id: 'override-paid',
+          user_id: 'paid-member',
+          tier: 'elite_circle',
+          starts_at: ELITE_START,
+          expires_at: null,
+          revoked_at: null,
+        },
+        {
+          id: 'override-expired',
+          user_id: 'expired-member',
+          tier: 'elite_circle',
+          starts_at: '2026-01-01T00:00:00.000Z',
+          expires_at: '2026-12-01T00:00:00.000Z',
+          revoked_at: null,
+        },
+      ],
+    })
+    harness.cycles.push({
+      id: 'paid-cycle',
+      user_id: 'paid-member',
+      product_tier: 'elite_circle',
+      period_start: '2026-12-01T00:00:00.000Z',
+      period_end: '2027-01-01T00:00:00.000Z',
+      credits_granted: 2,
+      credits_used: 0,
+      guest_invites_granted: 1,
+      guest_invites_used: 0,
+      circle_social_credits_granted: null,
+      circle_social_credits_used: 0,
+      is_active: true,
+    })
+    harness.cycles.push({
+      id: 'expired-cycle',
+      user_id: 'expired-member',
+      product_tier: 'elite_circle',
+      period_start: '2026-11-01T00:00:00.000Z',
+      period_end: '2026-12-01T00:00:00.000Z',
+      credits_granted: 1,
+      credits_used: 0,
+      guest_invites_granted: 0,
+      guest_invites_used: 0,
+      circle_social_credits_granted: 2,
+      circle_social_credits_used: 0,
+      is_active: true,
+    })
+
+    const result = await syncComplimentaryEntitlementCycles(harness.client, NOW)
+
+    expect(result).toMatchObject({ started: 1, skippedPaid: 1, ended: 1 })
+    expect(
+      harness.cycles.find((cycle) => cycle.user_id === 'comp-member')
+    ).toMatchObject({
+      is_active: true,
+      period_start: '2026-11-15T15:44:21.292Z',
+      credits_granted: 1,
+      circle_social_credits_granted: 2,
+      guest_invites_granted: 0,
+    })
+    expect(
+      harness.cycles.find((cycle) => cycle.id === 'paid-cycle')
+    ).toMatchObject({ is_active: true, credits_granted: 2 })
+    expect(
+      harness.cycles.find((cycle) => cycle.id === 'expired-cycle')?.is_active
+    ).toBe(false)
+    expect(currentComplimentaryWindow({
+      startsAt: ELITE_START,
+      expiresAt: null,
+      now: NOW,
+    })?.periodStart.toISOString()).toBe('2026-11-15T15:44:21.292Z')
+  })
+
+  it('gives admin and host override holders an elite_new cycle', async () => {
+    const harness = createHarness({
+      profiles: {
+        'admin-1': { membership_billing: { tier: 'member', subscription_status: 'none' } },
+        'host-1': { membership_billing: { tier: 'member', subscription_status: 'none' } },
+      },
+      overrides: [
+        {
+          id: 'override-admin',
+          user_id: 'admin-1',
+          tier: 'elite_circle',
+          starts_at: '2026-08-23T22:41:53.930Z',
+          expires_at: null,
+          revoked_at: null,
+        },
+        {
+          id: 'override-host',
+          user_id: 'host-1',
+          tier: 'elite_circle',
+          starts_at: '2026-10-28T17:45:38.035Z',
+          expires_at: null,
+          revoked_at: null,
+        },
+      ],
+    })
+
+    const result = await syncComplimentaryEntitlementCycles(harness.client, NOW)
+    expect(result.started).toBe(2)
+    for (const userId of ['admin-1', 'host-1']) {
+      expect(harness.cycles.find((cycle) => cycle.user_id === userId)).toMatchObject({
+        is_active: true,
+        product_tier: 'elite_circle',
+        credits_granted: 1,
+        circle_social_credits_granted: 2,
+        guest_invites_granted: 0,
+      })
+    }
+  })
+
+  it('protects the daily cron with CRON_SECRET', () => {
+    const route = readFileSync(
+      resolve(process.cwd(), 'app/api/cron/complimentary-entitlement-cycles/route.ts'),
+      'utf8'
+    )
+    const vercel = readFileSync(resolve(process.cwd(), 'vercel.json'), 'utf8')
+    expect(route).toContain('process.env.CRON_SECRET')
+    expect(route).toContain('Bearer ${cronSecret}')
+    expect(route).toContain('syncComplimentaryEntitlementCycles')
+    expect(vercel).toContain('/api/cron/complimentary-entitlement-cycles')
+    expect(vercel).toContain('0 12 * * *')
+  })
+})
