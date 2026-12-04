@@ -22,7 +22,6 @@ import {
 } from '@/lib/event-cover-image-column'
 import { loadEventHostMap } from '@/lib/event-host-store'
 import { loadEventTakenSeatCount } from '@/lib/event-seat-count'
-import { isEventPast } from '@/lib/event-display'
 import { createAdminClient } from '@/lib/supabase/admin'
 import {
   countAttendeeRsvpsByEvent,
@@ -145,12 +144,9 @@ export default async function EventsPage() {
       }
     }
 
-    const openEventIds = visibleEvents
-      .filter((event) => !isEventPast(event.starts_at, event.ends_at))
-      .map((event) => event.id)
     const admin = createAdminClient()
     const countRows = admin
-      ? await loadAllRsvpCountRows(admin, openEventIds)
+      ? await loadAllRsvpCountRows(admin, eventIds)
       : null
 
     Object.assign(

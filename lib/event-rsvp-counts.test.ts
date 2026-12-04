@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { memberGoingLabel } from '@/lib/event-display'
 import {
   EVENT_RSVP_COUNT_COLUMNS,
   countAttendeeRsvps,
@@ -163,6 +164,65 @@ describe('event rsvp counts', () => {
     expect(counts['event-1'].going).toBe(1)
   })
 
+  it('keeps a past event members-going count on the events list', async () => {
+    const pastEventId = 'past-event'
+    let requestedIds: string[] = []
+    const admin = {
+      from() {
+        return {
+          select() {
+            return {
+              in(_column: string, ids: string[]) {
+                requestedIds = ids
+                return {
+                  order() {
+                    return {
+                      range() {
+                        return Promise.resolve({
+                          data: [
+                            {
+                              event_id: pastEventId,
+                              status: 'going',
+                              payment_status: 'paid',
+                            },
+                            {
+                              event_id: pastEventId,
+                              status: 'going',
+                              payment_status: null,
+                            },
+                            {
+                              event_id: pastEventId,
+                              status: 'going',
+                              payment_status: 'pending',
+                            },
+                          ],
+                          error: null,
+                        })
+                      },
+                    }
+                  },
+                }
+              },
+            }
+          },
+        }
+      },
+    }
+
+    const eventIds = [pastEventId, 'upcoming-event']
+    const rows = await loadAllRsvpCountRows(admin as never, eventIds)
+    const counts = countAttendeeRsvpsByEvent(rows ?? [])
+
+    expect(requestedIds).toEqual(eventIds)
+    expect(counts[pastEventId].going).toBe(2)
+    expect(memberGoingLabel(counts[pastEventId].going)).toBe('2 members going')
+
+    const list = readRepoFile('app/(club)/events/page.tsx')
+    expect(list).toContain('loadAllRsvpCountRows(admin, eventIds)')
+    expect(list).toContain('counts: rsvpCountsByEvent[event.id]')
+    expect(list).not.toContain('isEventPast')
+  })
+
   it('loads counts without member ids and keeps the roster on the member query', () => {
     const list = readRepoFile('app/(club)/events/page.tsx')
     const detail = readRepoFile('app/(club)/events/[id]/page.tsx')
@@ -174,8 +234,9 @@ describe('event rsvp counts', () => {
     expect(list).toContain(".select('event_id, user_id, status')")
     expect(list).toContain('if (row.user_id === user.id)')
     expect(list).toContain('currentUserStatusByEvent[row.event_id] = row.status')
-    expect(list).toContain('!isEventPast(event.starts_at, event.ends_at)')
-    expect(list).toContain('loadAllRsvpCountRows(admin, openEventIds)')
+    expect(list).toContain('loadAllRsvpCountRows(admin, eventIds)')
+    expect(list).not.toContain('isEventPast')
+    expect(list).not.toContain('openEventIds')
     expect(list).toContain('countAttendeeRsvpsByEvent(countRows)')
     expect(list).toContain('countViewerVisibleRsvps(attendeeRows ?? [])')
     expect(list).not.toContain('user_id: row')
