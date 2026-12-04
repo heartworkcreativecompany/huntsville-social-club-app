@@ -2,6 +2,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/lib/database.types'
 import { logModerationAction } from '@/lib/moderation-actions'
 import {
+  endComplimentaryEntitlementCycle,
+  ensureComplimentaryEntitlementCycle,
+} from '@/lib/complimentary-entitlement-cycles'
+import {
   ADMIN_NOT_AUTHORIZED_ERROR,
   denyNonAdminMembershipAccessOverride,
   isActiveMembershipAccessOverride,
@@ -192,6 +196,13 @@ export async function grantMembershipAccessOverride(
     existing &&
     sameOverridePayload(existing, { tier: input.tier, expiresAt, reason })
   ) {
+    const cycleError = await startComplimentaryCycle(admin, {
+      userId: input.memberId,
+      tier: existing.tier,
+      startsAt: existing.startsAt,
+      expiresAt: existing.expiresAt,
+    })
+    if (cycleError) return { ok: false, error: cycleError }
     return { ok: true, granted: false, updated: false, alreadyActive: true }
   }
 
@@ -227,6 +238,15 @@ export async function grantMembershipAccessOverride(
     if (!audit.ok) {
       return { ok: false, error: `Could not write moderation audit log: ${audit.error}` }
     }
+
+    const cycleError = await startComplimentaryCycle(admin, {
+      userId: input.memberId,
+      tier: input.tier,
+      startsAt: existing.startsAt,
+      expiresAt,
+      tierChanged: existing.tier !== input.tier,
+    })
+    if (cycleError) return { ok: false, error: cycleError }
 
     return { ok: true, granted: false, updated: true, alreadyActive: false }
   }
@@ -269,7 +289,35 @@ export async function grantMembershipAccessOverride(
     return { ok: false, error: `Could not write moderation audit log: ${audit.error}` }
   }
 
+  const cycleError = await startComplimentaryCycle(admin, {
+    userId: input.memberId,
+    tier: input.tier,
+    startsAt,
+    expiresAt,
+  })
+  if (cycleError) return { ok: false, error: cycleError }
+
   return { ok: true, granted: true, updated: false, alreadyActive: false }
+}
+
+async function startComplimentaryCycle(
+  admin: SupabaseClient<Database>,
+  input: {
+    userId: string
+    tier: MembershipAccessOverride['tier']
+    startsAt: string
+    expiresAt: string | null
+    tierChanged?: boolean
+  }
+): Promise<string | null> {
+  try {
+    await ensureComplimentaryEntitlementCycle(admin, input)
+    return null
+  } catch (error) {
+    return error instanceof Error
+      ? error.message
+      : 'Could not start the complimentary credit cycle.'
+  }
 }
 
 export async function revokeMembershipAccessOverride(
@@ -299,6 +347,17 @@ export async function revokeMembershipAccessOverride(
   }
 
   if (!updated?.length) {
+    try {
+      await endComplimentaryEntitlementCycle(admin, { userId: input.memberId })
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Could not end the complimentary credit cycle.',
+      }
+    }
     return { ok: true, revoked: false }
   }
 
@@ -322,6 +381,18 @@ export async function revokeMembershipAccessOverride(
   })
   if (!audit.ok) {
     return { ok: false, error: `Could not write moderation audit log: ${audit.error}` }
+  }
+
+  try {
+    await endComplimentaryEntitlementCycle(admin, { userId: input.memberId })
+  } catch (error) {
+    return {
+      ok: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : 'Could not end the complimentary credit cycle.',
+    }
   }
 
   return { ok: true, revoked: true }

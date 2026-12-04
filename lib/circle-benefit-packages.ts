@@ -158,11 +158,18 @@ export function grantsForBenefitPackage(
   return CIRCLE_BENEFIT_PACKAGES[packageId]
 }
 
-/** Complimentary access and other non-Stripe Circle grants keep legacy rules. */
+/** Paid upgrades and no-cycle staff or partner guest invites keep legacy packages. */
 export function legacyBenefitPackageForTier(
   tier: 'inner_circle' | 'elite_circle'
 ): CircleBenefitPackageId {
   return tier === 'inner_circle' ? 'inner_legacy' : 'elite_legacy'
+}
+
+/** Complimentary Inner and Elite overrides use the new purchase packages. */
+export function complimentaryBenefitPackageForTier(
+  tier: 'inner_circle' | 'elite_circle'
+): CircleBenefitPackageId {
+  return tier === 'inner_circle' ? 'inner_new' : 'elite_new'
 }
 
 export function circleBenefitPackageFromPriceId(
