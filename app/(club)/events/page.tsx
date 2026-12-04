@@ -21,6 +21,7 @@ import {
   withNullCoverImage,
 } from '@/lib/event-cover-image-column'
 import { loadEventHostMap } from '@/lib/event-host-store'
+import { loadEventTakenSeatCount } from '@/lib/event-seat-count'
 import {
   additionalHostLabel,
   primaryHostLabel,
@@ -150,6 +151,17 @@ export default async function EventsPage() {
     }
   }
 
+  const cappedEventIds = visibleEvents
+    .filter((event) => event.attendance_max != null)
+    .map((event) => event.id)
+  const takenSeatEntries = await Promise.all(
+    cappedEventIds.map(async (eventId) => {
+      const taken = await loadEventTakenSeatCount(eventId)
+      return [eventId, taken] as const
+    })
+  )
+  const takenSeatsByEvent = Object.fromEntries(takenSeatEntries)
+
   const browserEvents: EventBrowserItem[] = visibleEvents.map((event) => {
     const hosts = hostMap.loadError ? null : hostMap.byEventId[event.id]
     const additionalHostIds = hosts
@@ -184,6 +196,10 @@ export default async function EventsPage() {
         maybe: 0,
         not_going: 0,
       },
+      takenSeats:
+        event.attendance_max != null
+          ? (takenSeatsByEvent[event.id] ?? null)
+          : null,
       currentUserStatus: currentUserStatusByEvent[event.id] ?? null,
       registrationPreview: entitlements
         ? evaluateEventRegistration({

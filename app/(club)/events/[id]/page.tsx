@@ -55,7 +55,9 @@ import {
   EVENT_AT_CAPACITY_MESSAGE,
   formatAttendanceMaxLabel,
   isEventAtCapacity,
+  seatsCountedForAvailability,
 } from '@/lib/event-attendance'
+import { loadEventTakenSeatCount } from '@/lib/event-seat-count'
 import { loadMemberEntitlementsForViewer } from '@/lib/load-member-entitlements'
 import { evaluateEventRegistration } from '@/lib/membership-entitlements'
 import type { EventAccessType } from '@/lib/membership-tier-config'
@@ -376,14 +378,25 @@ export default async function EventDetailPage({ params }: PageProps) {
     not_going:
       attendeeRows?.filter((row) => row.status === 'not_going').length ?? 0,
   }
+  const takenSeats =
+    event.attendance_max != null
+      ? await loadEventTakenSeatCount(event.id)
+      : null
+  const seatsForAvailability = seatsCountedForAvailability(
+    takenSeats,
+    rsvpCounts.going
+  )
   const atCapacity =
     currentUserStatus !== 'going' &&
-    isEventAtCapacity(rsvpCounts.going, event.attendance_max)
+    isEventAtCapacity(seatsForAvailability, event.attendance_max)
   const canRegisterGoing = isGoingRegistrationEligible(
     registrationPreview,
     atCapacity
   )
-  const spotsLabel = availabilityLabel(rsvpCounts.going, event.attendance_max)
+  const spotsLabel = availabilityLabel(
+    seatsForAvailability,
+    event.attendance_max
+  )
   const attendanceMaxLabel = formatAttendanceMaxLabel(event.attendance_max)
   const feeLabel =
     event.fee_cents != null && event.fee_cents > 0
