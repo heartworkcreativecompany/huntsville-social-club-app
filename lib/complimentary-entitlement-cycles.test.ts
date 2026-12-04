@@ -11,10 +11,12 @@ import {
   endComplimentaryEntitlementCycle,
   syncComplimentaryEntitlementCycles,
 } from '@/lib/complimentary-entitlement-cycles'
+import { revokeMembershipAccessOverride } from '@/lib/membership-access-override/admin'
 
 type Cycle = {
   id: string
   user_id: string
+  created_at?: string
   product_tier: 'inner_circle' | 'elite_circle'
   period_start: string
   period_end: string
@@ -65,6 +67,7 @@ function createHarness(input: {
       const row: Cycle = {
         id: `cycle-${++nextId}`,
         user_id: userId,
+        created_at: periodStart,
         product_tier: args.p_product_tier as Cycle['product_tier'],
         period_start: periodStart,
         period_end: String(args.p_period_end),
@@ -120,21 +123,61 @@ function createHarness(input: {
           )
           return Promise.resolve({ data: row ?? null, error: null })
         },
-        update(patch: { is_active: boolean }) {
-          return {
-            eq(_column: string, userId: string) {
-              return {
-                eq() {
-                  for (const cycle of cycles) {
-                    if (cycle.user_id === userId && cycle.is_active) {
-                      cycle.is_active = patch.is_active
-                    }
+        insert() {
+          return query
+        },
+        update(patch: { is_active?: boolean; revoked_at?: string; revoked_by?: string }) {
+          const writeFilters: Record<string, unknown> = {}
+          const write = {
+            eq(column: string, value: unknown) {
+              writeFilters[column] = value
+              return write
+            },
+            is(column: string, value: unknown) {
+              writeFilters[column] = value
+              return write
+            },
+            select() {
+              return write
+            },
+            then(
+              resolve: (value: { data: unknown; error: null }) => unknown,
+              reject?: (reason: unknown) => unknown
+            ) {
+              if (table === 'membership_entitlement_cycles' && patch.is_active === false) {
+                const userId = String(writeFilters.user_id ?? '')
+                for (const cycle of cycles) {
+                  if (cycle.user_id === userId && cycle.is_active) {
+                    cycle.is_active = false
                   }
-                  return Promise.resolve({ error: null })
-                },
+                }
+                return Promise.resolve({ data: null, error: null }).then(resolve, reject)
               }
+              if (table === 'membership_access_overrides') {
+                const userId = String(writeFilters.user_id ?? '')
+                const matched = (input.overrides ?? []).filter((row) => {
+                  if (row.user_id !== userId) return false
+                  if (writeFilters.revoked_at == null && row.revoked_at != null) return false
+                  return true
+                })
+                if (patch.revoked_at) {
+                  for (const row of matched) row.revoked_at = patch.revoked_at
+                }
+                return Promise.resolve({
+                  data: matched.map((row) => ({
+                    id: row.id,
+                    tier: row.tier,
+                    starts_at: row.starts_at,
+                    expires_at: row.expires_at,
+                    reason: null,
+                  })),
+                  error: null,
+                }).then(resolve, reject)
+              }
+              return Promise.resolve({ data: null, error: null }).then(resolve, reject)
             },
           }
+          return write
         },
         then(
           resolve: (value: { data: unknown; error: null }) => unknown,
@@ -149,7 +192,16 @@ function createHarness(input: {
               error: null,
             }).then(resolve, reject)
           }
-          return Promise.resolve({ data: [], error: null }).then(resolve, reject)
+          if (table === 'membership_access_overrides') {
+            const userId = filters.user_id ? String(filters.user_id) : null
+            return Promise.resolve({
+              data: (input.overrides ?? []).filter(
+                (row) => !userId || row.user_id === userId
+              ),
+              error: null,
+            }).then(resolve, reject)
+          }
+          return Promise.resolve({ data: null, error: null }).then(resolve, reject)
         },
       }
       return query
@@ -391,6 +443,16 @@ describe('complimentary entitlement cycles', () => {
       profiles: {
         'member-1': { membership_billing: { subscription_status: 'none' } },
       },
+      overrides: [
+        {
+          id: 'override-1',
+          user_id: 'member-1',
+          tier: 'elite_circle',
+          starts_at: ELITE_START,
+          expires_at: null,
+          revoked_at: null,
+        },
+      ],
     })
     await ensureComplimentaryEntitlementCycle(harness.client, {
       userId: 'member-1',
@@ -463,6 +525,7 @@ describe('complimentary entitlement cycles', () => {
     harness.cycles.push({
       id: 'expired-cycle',
       user_id: 'expired-member',
+      created_at: '2026-02-01T00:00:00.000Z',
       product_tier: 'elite_circle',
       period_start: '2026-11-01T00:00:00.000Z',
       period_end: '2026-12-01T00:00:00.000Z',
@@ -537,6 +600,270 @@ describe('complimentary entitlement cycles', () => {
         guest_invites_granted: 0,
       })
     }
+  })
+
+  it('catches up to the window that contains today after a 75 day gap', async () => {
+    const previousEnd = new Date('2026-01-01T00:00:00.000Z')
+    const now = new Date(previousEnd.getTime() + 75 * 24 * 60 * 60 * 1000)
+    const harness = createHarness({
+      profiles: {
+        'member-1': { membership_billing: { subscription_status: 'none' } },
+      },
+      overrides: [
+        {
+          id: 'override-1',
+          user_id: 'member-1',
+          tier: 'elite_circle',
+          starts_at: '2025-12-01T00:00:00.000Z',
+          expires_at: null,
+          revoked_at: null,
+        },
+      ],
+    })
+    harness.cycles.push({
+      id: 'old-month',
+      user_id: 'member-1',
+      created_at: '2025-12-01T00:00:00.000Z',
+      product_tier: 'elite_circle',
+      period_start: '2025-12-01T00:00:00.000Z',
+      period_end: previousEnd.toISOString(),
+      credits_granted: 1,
+      credits_used: 0,
+      guest_invites_granted: 0,
+      guest_invites_used: 0,
+      circle_social_credits_granted: 2,
+      circle_social_credits_used: 0,
+      is_active: true,
+    })
+
+    const result = await syncComplimentaryEntitlementCycles(harness.client, now)
+    const active = harness.cycles.filter((cycle) => cycle.is_active)
+    const created = harness.cycles.filter((cycle) => cycle.id !== 'old-month')
+
+    expect(now.toISOString()).toBe('2026-03-17T00:00:00.000Z')
+    expect(result).toMatchObject({ started: 1, kept: 0 })
+    expect(created).toHaveLength(1)
+    expect(active).toHaveLength(1)
+    expect(active[0]).toMatchObject({
+      period_start: '2026-03-01T00:00:00.000Z',
+      period_end: '2026-04-01T00:00:00.000Z',
+      credits_granted: 1,
+      credits_used: 0,
+    })
+    expect(Date.parse(active[0]?.period_start ?? '')).toBeLessThanOrEqual(now.getTime())
+    expect(Date.parse(active[0]?.period_end ?? '')).toBeGreaterThan(now.getTime())
+    expect(harness.cycles.find((cycle) => cycle.id === 'old-month')?.is_active).toBe(false)
+    expect(
+      harness.cycles.some(
+        (cycle) => cycle.is_active && Date.parse(cycle.period_end) <= now.getTime()
+      )
+    ).toBe(false)
+  })
+
+  it('caps a caught-up window at the override expiration', async () => {
+    const now = new Date('2026-03-17T00:00:00.000Z')
+    const harness = createHarness({
+      profiles: {
+        'member-1': { membership_billing: { subscription_status: 'none' } },
+      },
+      overrides: [
+        {
+          id: 'override-1',
+          user_id: 'member-1',
+          tier: 'elite_circle',
+          starts_at: '2025-12-01T00:00:00.000Z',
+          expires_at: '2026-03-20T00:00:00.000Z',
+          revoked_at: null,
+        },
+      ],
+    })
+    harness.cycles.push({
+      id: 'old-month',
+      user_id: 'member-1',
+      created_at: '2025-12-01T00:00:00.000Z',
+      product_tier: 'elite_circle',
+      period_start: '2025-12-01T00:00:00.000Z',
+      period_end: '2026-01-01T00:00:00.000Z',
+      credits_granted: 1,
+      credits_used: 0,
+      guest_invites_granted: 0,
+      guest_invites_used: 0,
+      circle_social_credits_granted: 2,
+      circle_social_credits_used: 0,
+      is_active: true,
+    })
+
+    await syncComplimentaryEntitlementCycles(harness.client, now)
+    const active = harness.cycles.filter((cycle) => cycle.is_active)
+    expect(active).toHaveLength(1)
+    expect(active[0]).toMatchObject({
+      period_start: '2026-03-01T00:00:00.000Z',
+      period_end: '2026-03-20T00:00:00.000Z',
+    })
+    expect(Date.parse(active[0]?.period_end ?? '')).toBeGreaterThan(now.getTime())
+  })
+
+  it('leaves cancelled, past-due, and Connect cycles alone when revoke finds no override', async () => {
+    const harness = createHarness({
+      profiles: {
+        cancelled: {
+          membership_billing: { tier: 'elite_circle', subscription_status: 'cancelled' },
+        },
+        past_due: {
+          membership_billing: { tier: 'elite_circle', subscription_status: 'past_due' },
+        },
+        connect: {
+          membership_billing: { tier: 'connect', subscription_status: 'active' },
+        },
+      },
+    })
+    for (const userId of ['cancelled', 'past_due', 'connect'] as const) {
+      harness.cycles.push({
+        id: `${userId}-cycle`,
+        user_id: userId,
+        created_at: '2026-01-01T00:00:00.000Z',
+        product_tier: 'elite_circle',
+        period_start: '2026-03-01T00:00:00.000Z',
+        period_end: '2026-04-01T00:00:00.000Z',
+        credits_granted: 2,
+        credits_used: 1,
+        guest_invites_granted: 1,
+        guest_invites_used: 0,
+        circle_social_credits_granted: null,
+        circle_social_credits_used: 0,
+        is_active: true,
+      })
+      const result = await revokeMembershipAccessOverride(harness.client, {
+        isAdmin: true,
+        actorId: 'admin-1',
+        memberId: userId,
+      })
+      expect(result).toEqual({ ok: true, revoked: false })
+    }
+    expect(harness.cycles.every((cycle) => cycle.is_active)).toBe(true)
+    expect(harness.cycles.every((cycle) => cycle.credits_used === 1)).toBe(true)
+  })
+
+  it('keeps a cycle created before the complimentary override starts', async () => {
+    const harness = createHarness({
+      profiles: {
+        'member-1': { membership_billing: { subscription_status: 'cancelled' } },
+      },
+      overrides: [
+        {
+          id: 'override-1',
+          user_id: 'member-1',
+          tier: 'elite_circle',
+          starts_at: '2026-06-01T00:00:00.000Z',
+          expires_at: null,
+          revoked_at: null,
+        },
+      ],
+    })
+    harness.cycles.push({
+      id: 'paid-before',
+      user_id: 'member-1',
+      created_at: '2026-01-15T00:00:00.000Z',
+      product_tier: 'elite_circle',
+      period_start: '2026-05-01T00:00:00.000Z',
+      period_end: '2026-06-01T00:00:00.000Z',
+      credits_granted: 2,
+      credits_used: 1,
+      guest_invites_granted: 1,
+      guest_invites_used: 0,
+      circle_social_credits_granted: null,
+      circle_social_credits_used: 0,
+      is_active: true,
+    })
+
+    const result = await revokeMembershipAccessOverride(harness.client, {
+      isAdmin: true,
+      actorId: 'admin-1',
+      memberId: 'member-1',
+    })
+    expect(result).toEqual({ ok: true, revoked: true })
+    expect(harness.cycles.find((cycle) => cycle.id === 'paid-before')).toMatchObject({
+      is_active: true,
+      credits_used: 1,
+    })
+  })
+
+  it('does not end a pre-override cycle when the daily sync closes expired access', async () => {
+    const harness = createHarness({
+      profiles: {
+        'expired-member': { membership_billing: { subscription_status: 'none' } },
+      },
+      overrides: [
+        {
+          id: 'override-expired',
+          user_id: 'expired-member',
+          tier: 'elite_circle',
+          starts_at: '2026-06-01T00:00:00.000Z',
+          expires_at: '2026-11-01T00:00:00.000Z',
+          revoked_at: null,
+        },
+      ],
+    })
+    harness.cycles.push({
+      id: 'paid-before',
+      user_id: 'expired-member',
+      created_at: '2026-01-15T00:00:00.000Z',
+      product_tier: 'elite_circle',
+      period_start: '2026-05-01T00:00:00.000Z',
+      period_end: '2026-06-01T00:00:00.000Z',
+      credits_granted: 2,
+      credits_used: 0,
+      guest_invites_granted: 1,
+      guest_invites_used: 0,
+      circle_social_credits_granted: null,
+      circle_social_credits_used: 0,
+      is_active: true,
+    })
+
+    const result = await syncComplimentaryEntitlementCycles(harness.client, NOW)
+    expect(result.ended).toBe(0)
+    expect(harness.cycles.find((cycle) => cycle.id === 'paid-before')?.is_active).toBe(true)
+  })
+
+  it('ends a complimentary cycle when revoke is retried', async () => {
+    const harness = createHarness({
+      profiles: {
+        'member-1': { membership_billing: { subscription_status: 'none' } },
+      },
+      overrides: [
+        {
+          id: 'override-1',
+          user_id: 'member-1',
+          tier: 'elite_circle',
+          starts_at: '2026-06-01T00:00:00.000Z',
+          expires_at: null,
+          revoked_at: '2026-11-01T00:00:00.000Z',
+        },
+      ],
+    })
+    harness.cycles.push({
+      id: 'comp-cycle',
+      user_id: 'member-1',
+      created_at: '2026-07-01T00:00:00.000Z',
+      product_tier: 'elite_circle',
+      period_start: '2026-11-01T00:00:00.000Z',
+      period_end: '2026-12-01T00:00:00.000Z',
+      credits_granted: 1,
+      credits_used: 1,
+      guest_invites_granted: 0,
+      guest_invites_used: 0,
+      circle_social_credits_granted: 2,
+      circle_social_credits_used: 0,
+      is_active: true,
+    })
+
+    const result = await revokeMembershipAccessOverride(harness.client, {
+      isAdmin: true,
+      actorId: 'admin-1',
+      memberId: 'member-1',
+    })
+    expect(result).toEqual({ ok: true, revoked: false })
+    expect(harness.cycles.find((cycle) => cycle.id === 'comp-cycle')?.is_active).toBe(false)
   })
 
   it('protects the daily cron with CRON_SECRET', () => {

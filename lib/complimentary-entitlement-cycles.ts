@@ -116,6 +116,77 @@ function windowStartingAt(
   return { periodStart, periodEnd }
 }
 
+/** Step month by month from an ended cycle until the window contains `now`. */
+function renewalWindowContainingNow(input: {
+  previousPeriodEnd: Date
+  expiresAt: string | null
+  now: Date
+}): { periodStart: Date; periodEnd: Date } | null {
+  const expiresAt = input.expiresAt ? new Date(input.expiresAt) : null
+  if (
+    expiresAt &&
+    (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= input.now.getTime())
+  ) {
+    return null
+  }
+
+  let periodStart = input.previousPeriodEnd
+  if (Number.isNaN(periodStart.getTime())) return null
+  let periodEnd = addUtcMonths(periodStart, 1)
+  if (expiresAt && periodEnd.getTime() > expiresAt.getTime()) periodEnd = expiresAt
+
+  while (
+    periodEnd.getTime() <= input.now.getTime() &&
+    (!expiresAt || periodEnd.getTime() < expiresAt.getTime())
+  ) {
+    const nextStart = periodEnd
+    let nextEnd = addUtcMonths(nextStart, 1)
+    if (expiresAt && nextEnd.getTime() > expiresAt.getTime()) nextEnd = expiresAt
+    if (nextEnd.getTime() <= nextStart.getTime()) break
+    periodStart = nextStart
+    periodEnd = nextEnd
+  }
+
+  if (periodEnd.getTime() <= periodStart.getTime()) return null
+  if (periodEnd.getTime() <= input.now.getTime()) return null
+  if (periodStart.getTime() > input.now.getTime()) return null
+  return { periodStart, periodEnd }
+}
+
+type CircleOverrideStamp = {
+  tier: string
+  starts_at: string
+  expires_at: string | null
+  revoked_at: string | null
+}
+
+function circleOverrideCanOwnCycle(row: CircleOverrideStamp, now: Date): boolean {
+  if (row.tier !== 'inner_circle' && row.tier !== 'elite_circle') return false
+  if (row.revoked_at) return true
+  const startsAt = Date.parse(row.starts_at)
+  if (Number.isNaN(startsAt)) return false
+  const expiresAt = row.expires_at ? Date.parse(row.expires_at) : null
+  if (expiresAt != null && !Number.isNaN(expiresAt) && expiresAt <= now.getTime()) {
+    return true
+  }
+  return startsAt <= now.getTime()
+}
+
+/** Complimentary cycles are created at or after the override that granted them. */
+export function activeCycleIsComplimentary(
+  createdAt: string | null | undefined,
+  overrides: CircleOverrideStamp[],
+  now: Date
+): boolean {
+  const createdMs = createdAt ? Date.parse(createdAt) : Number.NaN
+  if (Number.isNaN(createdMs)) return false
+  return overrides.some((row) => {
+    if (!circleOverrideCanOwnCycle(row, now)) return false
+    const startsMs = Date.parse(row.starts_at)
+    return !Number.isNaN(startsMs) && createdMs >= startsMs
+  })
+}
+
 export async function endComplimentaryEntitlementCycle(
   admin: AdminClient,
   input: { userId: string; billing?: MembershipBilling; now?: Date }
@@ -126,8 +197,26 @@ export async function endComplimentaryEntitlementCycle(
     return { status: 'skipped_paid' }
   }
 
-  const existing = await loadActiveEntitlementCycle(admin, input.userId)
+  const { data: existing, error: cycleError } = await admin
+    .from('membership_entitlement_cycles')
+    .select('id, created_at')
+    .eq('user_id', input.userId)
+    .eq('is_active', true)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (cycleError) throw new Error(cycleError.message)
   if (!existing) return { status: 'none' }
+
+  const { data: overrides, error: overrideError } = await admin
+    .from('membership_access_overrides')
+    .select('tier, starts_at, expires_at, revoked_at')
+    .eq('user_id', input.userId)
+  if (overrideError) throw new Error(overrideError.message)
+  if (!activeCycleIsComplimentary(existing.created_at, overrides ?? [], now)) {
+    return { status: 'none' }
+  }
+
   await deactivateActiveCycles(admin, input.userId)
   return { status: 'ended' }
 }
@@ -177,13 +266,19 @@ export async function ensureComplimentaryEntitlementCycle(
   const window = tierChanged
     ? windowStartingAt(now, input.expiresAt)
     : existing && !Number.isNaN(periodEndMs) && periodEndMs <= now.getTime()
-      ? windowStartingAt(new Date(periodEndMs), input.expiresAt)
+      ? renewalWindowContainingNow({
+          previousPeriodEnd: new Date(periodEndMs),
+          expiresAt: input.expiresAt,
+          now,
+        })
       : currentComplimentaryWindow({
           startsAt: input.startsAt,
           expiresAt: input.expiresAt,
           now,
         })
-  if (!window) return { status: 'inactive' }
+  if (!window || window.periodEnd.getTime() <= now.getTime()) {
+    return { status: 'inactive' }
+  }
 
   const cycle = await startEntitlementCycle(admin, {
     userId: input.userId,
