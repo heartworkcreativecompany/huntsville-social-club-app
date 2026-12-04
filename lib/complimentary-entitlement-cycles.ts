@@ -160,30 +160,28 @@ type CircleOverrideStamp = {
   revoked_at: string | null
 }
 
-function circleOverrideCanOwnCycle(row: CircleOverrideStamp, now: Date): boolean {
-  if (row.tier !== 'inner_circle' && row.tier !== 'elite_circle') return false
-  if (row.revoked_at) return true
-  const startsAt = Date.parse(row.starts_at)
-  if (Number.isNaN(startsAt)) return false
-  const expiresAt = row.expires_at ? Date.parse(row.expires_at) : null
-  if (expiresAt != null && !Number.isNaN(expiresAt) && expiresAt <= now.getTime()) {
-    return true
-  }
-  return startsAt <= now.getTime()
+function overrideWindowEndMs(row: CircleOverrideStamp): number | null {
+  const ends = [row.revoked_at, row.expires_at]
+    .map((value) => (value ? Date.parse(value) : Number.NaN))
+    .filter((value) => !Number.isNaN(value))
+  if (ends.length === 0) return null
+  return Math.min(...ends)
 }
 
-/** Complimentary cycles are created at or after the override that granted them. */
+/** True when the cycle was created inside one override's own active window. */
 export function activeCycleIsComplimentary(
   createdAt: string | null | undefined,
-  overrides: CircleOverrideStamp[],
-  now: Date
+  overrides: CircleOverrideStamp[]
 ): boolean {
   const createdMs = createdAt ? Date.parse(createdAt) : Number.NaN
   if (Number.isNaN(createdMs)) return false
   return overrides.some((row) => {
-    if (!circleOverrideCanOwnCycle(row, now)) return false
+    if (row.tier !== 'inner_circle' && row.tier !== 'elite_circle') return false
     const startsMs = Date.parse(row.starts_at)
-    return !Number.isNaN(startsMs) && createdMs >= startsMs
+    if (Number.isNaN(startsMs) || createdMs < startsMs) return false
+    const endMs = overrideWindowEndMs(row)
+    if (endMs == null) return true
+    return createdMs < endMs
   })
 }
 
@@ -213,7 +211,7 @@ export async function endComplimentaryEntitlementCycle(
     .select('tier, starts_at, expires_at, revoked_at')
     .eq('user_id', input.userId)
   if (overrideError) throw new Error(overrideError.message)
-  if (!activeCycleIsComplimentary(existing.created_at, overrides ?? [], now)) {
+  if (!activeCycleIsComplimentary(existing.created_at, overrides ?? [])) {
     return { status: 'none' }
   }
 

@@ -825,6 +825,244 @@ describe('complimentary entitlement cycles', () => {
     expect(harness.cycles.find((cycle) => cycle.id === 'paid-before')?.is_active).toBe(true)
   })
 
+  function openPaidCycle(id: string, userId: string, createdAt: string): Cycle {
+    return {
+      id,
+      user_id: userId,
+      created_at: createdAt,
+      product_tier: 'elite_circle',
+      period_start: '2026-03-01T00:00:00.000Z',
+      period_end: '2026-04-01T00:00:00.000Z',
+      credits_granted: 2,
+      credits_used: 1,
+      guest_invites_granted: 1,
+      guest_invites_used: 0,
+      circle_social_credits_granted: null,
+      circle_social_credits_used: 0,
+      is_active: true,
+    }
+  }
+
+  it('keeps a paid cycle created after the override was revoked', async () => {
+    const harness = createHarness({
+      profiles: {
+        cancelled: {
+          membership_billing: { tier: 'elite_circle', subscription_status: 'cancelled' },
+        },
+        past_due: {
+          membership_billing: { tier: 'inner_circle', subscription_status: 'past_due' },
+        },
+      },
+      overrides: [
+        {
+          id: 'override-cancelled',
+          user_id: 'cancelled',
+          tier: 'elite_circle',
+          starts_at: '2026-01-01T00:00:00.000Z',
+          expires_at: '2026-12-31T00:00:00.000Z',
+          revoked_at: '2026-02-01T00:00:00.000Z',
+        },
+        {
+          id: 'override-past-due',
+          user_id: 'past_due',
+          tier: 'elite_circle',
+          starts_at: '2026-01-01T00:00:00.000Z',
+          expires_at: null,
+          revoked_at: '2026-02-01T00:00:00.000Z',
+        },
+      ],
+    })
+    harness.cycles.push(
+      openPaidCycle('cancelled-paid', 'cancelled', '2026-03-01T00:00:00.000Z'),
+      openPaidCycle('past-due-paid', 'past_due', '2026-03-15T00:00:00.000Z')
+    )
+
+    const synced = await syncComplimentaryEntitlementCycles(harness.client, NOW)
+    expect(synced.ended).toBe(0)
+    expect(harness.cycles.every((cycle) => cycle.is_active && cycle.credits_used === 1)).toBe(
+      true
+    )
+
+    for (const userId of ['cancelled', 'past_due']) {
+      const result = await revokeMembershipAccessOverride(harness.client, {
+        isAdmin: true,
+        actorId: 'admin-1',
+        memberId: userId,
+      })
+      expect(result).toEqual({ ok: true, revoked: false })
+    }
+    expect(harness.cycles.every((cycle) => cycle.is_active && cycle.credits_used === 1)).toBe(
+      true
+    )
+  })
+
+  it('keeps a paid cycle created after the override expired', async () => {
+    const harness = createHarness({
+      profiles: {
+        cancelled: {
+          membership_billing: { tier: 'elite_circle', subscription_status: 'cancelled' },
+        },
+        past_due: {
+          membership_billing: { tier: 'inner_circle', subscription_status: 'past_due' },
+        },
+      },
+      overrides: [
+        {
+          id: 'override-cancelled',
+          user_id: 'cancelled',
+          tier: 'elite_circle',
+          starts_at: '2026-01-01T00:00:00.000Z',
+          expires_at: '2026-02-01T00:00:00.000Z',
+          revoked_at: null,
+        },
+        {
+          id: 'override-past-due',
+          user_id: 'past_due',
+          tier: 'inner_circle',
+          starts_at: '2026-01-01T00:00:00.000Z',
+          expires_at: '2026-02-01T00:00:00.000Z',
+          revoked_at: '2026-03-01T00:00:00.000Z',
+        },
+      ],
+    })
+    harness.cycles.push(
+      openPaidCycle('cancelled-paid', 'cancelled', '2026-03-01T00:00:00.000Z'),
+      openPaidCycle('past-due-paid', 'past_due', '2026-02-15T00:00:00.000Z')
+    )
+
+    const synced = await syncComplimentaryEntitlementCycles(harness.client, NOW)
+    expect(synced.ended).toBe(0)
+    expect(harness.cycles.every((cycle) => cycle.is_active)).toBe(true)
+
+    for (const userId of ['cancelled', 'past_due']) {
+      const result = await revokeMembershipAccessOverride(harness.client, {
+        isAdmin: true,
+        actorId: 'admin-1',
+        memberId: userId,
+      })
+      expect(result.ok).toBe(true)
+    }
+    expect(harness.cycles.every((cycle) => cycle.is_active && cycle.credits_used === 1)).toBe(
+      true
+    )
+  })
+
+  it('does not treat a gap between two overrides as one window', async () => {
+    const harness = createHarness({
+      profiles: {
+        'member-1': { membership_billing: { subscription_status: 'cancelled' } },
+      },
+      overrides: [
+        {
+          id: 'override-early',
+          user_id: 'member-1',
+          tier: 'elite_circle',
+          starts_at: '2026-01-01T00:00:00.000Z',
+          expires_at: null,
+          revoked_at: '2026-02-01T00:00:00.000Z',
+        },
+        {
+          id: 'override-later',
+          user_id: 'member-1',
+          tier: 'inner_circle',
+          starts_at: '2026-08-01T00:00:00.000Z',
+          expires_at: '2026-09-01T00:00:00.000Z',
+          revoked_at: null,
+        },
+      ],
+    })
+    harness.cycles.push(openPaidCycle('between-overrides', 'member-1', '2026-04-01T00:00:00.000Z'))
+
+    const synced = await syncComplimentaryEntitlementCycles(harness.client, NOW)
+    expect(synced.ended).toBe(0)
+    const result = await revokeMembershipAccessOverride(harness.client, {
+      isAdmin: true,
+      actorId: 'admin-1',
+      memberId: 'member-1',
+    })
+    expect(result.ok).toBe(true)
+    expect(harness.cycles.find((cycle) => cycle.id === 'between-overrides')?.is_active).toBe(
+      true
+    )
+  })
+
+  it('ends a cycle that was created while the override was active', async () => {
+    const duringOverride = '2026-07-01T00:00:00.000Z'
+    const revokeHarness = createHarness({
+      profiles: {
+        'member-1': { membership_billing: { subscription_status: 'none' } },
+      },
+      overrides: [
+        {
+          id: 'override-1',
+          user_id: 'member-1',
+          tier: 'elite_circle',
+          starts_at: '2026-06-01T00:00:00.000Z',
+          expires_at: null,
+          revoked_at: null,
+        },
+      ],
+    })
+    revokeHarness.cycles.push(openPaidCycle('during-revoke', 'member-1', duringOverride))
+    const revoked = await revokeMembershipAccessOverride(revokeHarness.client, {
+      isAdmin: true,
+      actorId: 'admin-1',
+      memberId: 'member-1',
+    })
+    expect(revoked).toEqual({ ok: true, revoked: true })
+    expect(revokeHarness.cycles.find((cycle) => cycle.id === 'during-revoke')?.is_active).toBe(
+      false
+    )
+
+    const retryHarness = createHarness({
+      profiles: {
+        'member-1': { membership_billing: { subscription_status: 'cancelled' } },
+      },
+      overrides: [
+        {
+          id: 'override-1',
+          user_id: 'member-1',
+          tier: 'elite_circle',
+          starts_at: '2026-06-01T00:00:00.000Z',
+          expires_at: null,
+          revoked_at: '2026-11-01T00:00:00.000Z',
+        },
+      ],
+    })
+    retryHarness.cycles.push(openPaidCycle('during-retry', 'member-1', duringOverride))
+    const retried = await revokeMembershipAccessOverride(retryHarness.client, {
+      isAdmin: true,
+      actorId: 'admin-1',
+      memberId: 'member-1',
+    })
+    expect(retried).toEqual({ ok: true, revoked: false })
+    expect(retryHarness.cycles.find((cycle) => cycle.id === 'during-retry')?.is_active).toBe(
+      false
+    )
+
+    const syncHarness = createHarness({
+      profiles: {
+        'member-1': { membership_billing: { subscription_status: 'past_due' } },
+      },
+      overrides: [
+        {
+          id: 'override-1',
+          user_id: 'member-1',
+          tier: 'elite_circle',
+          starts_at: '2026-06-01T00:00:00.000Z',
+          expires_at: '2026-11-01T00:00:00.000Z',
+          revoked_at: null,
+        },
+      ],
+    })
+    syncHarness.cycles.push(openPaidCycle('during-sync', 'member-1', duringOverride))
+    const synced = await syncComplimentaryEntitlementCycles(syncHarness.client, NOW)
+    expect(synced.ended).toBe(1)
+    expect(syncHarness.cycles.find((cycle) => cycle.id === 'during-sync')?.is_active).toBe(
+      false
+    )
+  })
+
   it('ends a complimentary cycle when revoke is retried', async () => {
     const harness = createHarness({
       profiles: {
