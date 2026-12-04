@@ -25,6 +25,7 @@ export type EventBrowserItem = {
   additionalHostLabel: string
   counts: { going: number; maybe: number; not_going: number }
   takenSeats: number | null
+  paidGuests: number | null
   currentUserStatus: string | null
   registrationPreview: EventRegistrationDecision | null
 }
@@ -128,6 +129,7 @@ export default function EventsBrowser({ events }: { events: EventBrowserItem[] }
                 additionalHostLabel={event.additionalHostLabel}
                 counts={event.counts}
                 takenSeats={event.takenSeats}
+                paidGuests={event.paidGuests}
                 currentUserStatus={event.currentUserStatus}
                 registrationPreview={event.registrationPreview}
                 capacity={event.attendance_max}

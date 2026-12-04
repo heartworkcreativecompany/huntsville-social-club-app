@@ -43,10 +43,18 @@ export function isEventUpcoming(
   return new Date(startsAt).getTime() >= Date.now()
 }
 
-export function memberGoingLabel(going: number): string {
-  if (going === 0) return 'Be the first to RSVP'
-  if (going === 1) return '1 member going'
-  return `${going} members going`
+export function memberGoingLabel(membersGoing: number, paidGuests: number): string {
+  const members = Math.max(0, membersGoing)
+  const guests = Math.max(0, paidGuests)
+  if (members === 0 && guests === 0) return 'Be the first to RSVP'
+
+  const memberPart =
+    members === 1 ? '1 member' : members > 1 ? `${members} members` : null
+  const guestPart =
+    guests === 1 ? '1 guest' : guests > 1 ? `${guests} guests` : null
+
+  if (memberPart && guestPart) return `${memberPart} and ${guestPart} going`
+  return `${memberPart ?? guestPart} going`
 }
 
 /**

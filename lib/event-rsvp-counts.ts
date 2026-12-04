@@ -99,6 +99,42 @@ export async function loadAllRsvpCountRows(
   }
 }
 
+/** Paid guest rows only. No names or emails. */
+export const PAID_GUEST_COUNT_COLUMNS = 'event_id'
+
+/**
+ * Count paid guests per event. Pages like loadAllRsvpCountRows. Null means
+ * the count failed and the caller should use the members-only label.
+ */
+export async function loadPaidGuestCountsByEvent(
+  admin: AdminClient,
+  eventIds: string[]
+): Promise<Record<string, number> | null> {
+  if (eventIds.length === 0) return {}
+
+  const counts: Record<string, number> = {}
+  let from = 0
+
+  for (;;) {
+    const { data, error } = await admin
+      .from('guest_event_registrations')
+      .select(PAID_GUEST_COUNT_COLUMNS)
+      .in('event_id', eventIds)
+      .eq('status', 'paid')
+      .order('id')
+      .range(from, from + 999)
+
+    if (error) return null
+
+    const page = data ?? []
+    for (const row of page) {
+      counts[row.event_id] = (counts[row.event_id] ?? 0) + 1
+    }
+    if (page.length < 1000) return counts
+    from += 1000
+  }
+}
+
 /**
  * Previous list-page count, used only when the service-role client is unavailable.
  * Those rows have no payment_status, so every visible going RSVP is counted.

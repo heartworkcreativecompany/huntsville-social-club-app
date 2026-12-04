@@ -85,7 +85,7 @@ export default function EventListCard({
         <div>
           <dt className="eyebrow">Attendance</dt>
           <dd className="mt-1 font-medium text-foreground">
-            {memberGoingLabel(counts.going)}
+            {memberGoingLabel(counts.going, 0)}
           </dd>
         </div>
       </dl>

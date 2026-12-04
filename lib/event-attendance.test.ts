@@ -66,11 +66,13 @@ describe('event attendance capacity', () => {
     expect(detail).toContain('seatsCountedForAvailability(')
     expect(detail).toContain('availabilityLabel(')
     expect(detail).toContain('isEventAtCapacity(seatsForAvailability, event.attendance_max)')
-    expect(detail).toContain('memberGoingLabel(rsvpCounts.going)')
+    expect(detail).toContain(
+      'memberGoingLabel(rsvpCounts.going, paidGuestCount ?? 0)'
+    )
     expect(card).toContain(
       'seatsCountedForAvailability(takenSeats, counts.going)'
     )
-    expect(card).toContain('memberGoingLabel(counts.going)')
+    expect(card).toContain('memberGoingLabel(counts.going, paidGuests ?? 0)')
     expect(card).not.toContain('availabilityLabel(counts.going, capacity)')
   })
 })

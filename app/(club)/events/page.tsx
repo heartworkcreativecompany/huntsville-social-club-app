@@ -27,6 +27,7 @@ import {
   countAttendeeRsvpsByEvent,
   countViewerVisibleRsvps,
   loadAllRsvpCountRows,
+  loadPaidGuestCountsByEvent,
 } from '@/lib/event-rsvp-counts'
 import {
   additionalHostLabel,
@@ -131,6 +132,7 @@ export default async function EventsPage() {
   const eventIds = visibleEvents.map((event) => event.id)
   const rsvpCountsByEvent: Record<string, RsvpCounts> = {}
   const currentUserStatusByEvent: Record<string, string | null> = {}
+  let paidGuestCounts: Record<string, number> | null = null
 
   if (eventIds.length > 0) {
     const { data: attendeeRows } = await supabase
@@ -147,6 +149,9 @@ export default async function EventsPage() {
     const admin = createAdminClient()
     const countRows = admin
       ? await loadAllRsvpCountRows(admin, eventIds)
+      : null
+    paidGuestCounts = admin
+      ? await loadPaidGuestCountsByEvent(admin, eventIds)
       : null
 
     Object.assign(
@@ -206,6 +211,9 @@ export default async function EventsPage() {
         event.attendance_max != null
           ? (takenSeatsByEvent[event.id] ?? null)
           : null,
+      paidGuests: paidGuestCounts
+        ? (paidGuestCounts[event.id] ?? 0)
+        : null,
       currentUserStatus: currentUserStatusByEvent[event.id] ?? null,
       registrationPreview: entitlements
         ? evaluateEventRegistration({

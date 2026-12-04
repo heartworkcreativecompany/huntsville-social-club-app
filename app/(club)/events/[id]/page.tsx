@@ -62,6 +62,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import {
   countAttendeeRsvps,
   loadAllRsvpCountRows,
+  loadPaidGuestCountsByEvent,
 } from '@/lib/event-rsvp-counts'
 import { loadMemberEntitlementsForViewer } from '@/lib/load-member-entitlements'
 import { evaluateEventRegistration } from '@/lib/membership-entitlements'
@@ -380,6 +381,12 @@ export default async function EventDetailPage({ params }: PageProps) {
   const countRows = admin
     ? await loadAllRsvpCountRows(admin, [event.id])
     : null
+  const paidGuestCounts = admin
+    ? await loadPaidGuestCountsByEvent(admin, [event.id])
+    : null
+  const paidGuestCount = paidGuestCounts
+    ? (paidGuestCounts[event.id] ?? 0)
+    : null
   const rsvpCounts = countRows
     ? countAttendeeRsvps(countRows)
     : countAttendeeRsvps(attendeeRows ?? [])
@@ -565,7 +572,7 @@ export default async function EventDetailPage({ params }: PageProps) {
             </>
           ) : null}
           <span className="mx-2 text-border">·</span>
-          {memberGoingLabel(rsvpCounts.going)}
+          {memberGoingLabel(rsvpCounts.going, paidGuestCount ?? 0)}
           {spotsLabel ? (
             <>
               <span className="mx-2 text-border">·</span>
