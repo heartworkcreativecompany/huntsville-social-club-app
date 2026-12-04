@@ -215,7 +215,7 @@ describe('event rsvp counts', () => {
 
     expect(requestedIds).toEqual(eventIds)
     expect(counts[pastEventId].going).toBe(2)
-    expect(memberGoingLabel(counts[pastEventId].going)).toBe('2 members going')
+    expect(memberGoingLabel(counts[pastEventId].going, 0)).toBe('2 members going')
 
     const list = readRepoFile('app/(club)/events/page.tsx')
     expect(list).toContain('loadAllRsvpCountRows(admin, eventIds)')

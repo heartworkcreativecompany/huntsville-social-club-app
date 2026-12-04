@@ -39,6 +39,7 @@ export default function EventRichCard({
   additionalHostLabel = '',
   counts,
   takenSeats = null,
+  paidGuests = null,
   currentUserStatus,
   registrationPreview,
   capacity = null,
@@ -49,6 +50,8 @@ export default function EventRichCard({
   counts: RsvpCounts
   /** Full taken-seat count, including paid guests. Null falls back to members going. */
   takenSeats?: number | null
+  /** Paid guest count. Null falls back to the members-only label. */
+  paidGuests?: number | null
   currentUserStatus: string | null
   registrationPreview?: EventRegistrationDecision | null
   /** Optional attendance max when set on the event. */
@@ -103,7 +106,7 @@ export default function EventRichCard({
       ) : null}
 
       <p className="text-sm text-muted-foreground">
-        {memberGoingLabel(counts.going)}
+        {memberGoingLabel(counts.going, paidGuests ?? 0)}
         {spotsLabel && spotsLabel !== 'Sold out' ? (
           <span> · {spotsLabel}</span>
         ) : null}
