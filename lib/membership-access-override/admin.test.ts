@@ -319,5 +319,54 @@ describe('admin membership access override mutations', () => {
 
     expect(result).toEqual({ ok: true, revoked: false })
     expect(auditCalls(calls)).toHaveLength(0)
+    expect(cycleMocks.endComplimentaryEntitlementCycle).toHaveBeenCalledWith(
+      client,
+      { userId: 'member-1' }
+    )
+  })
+
+  it('ends the credit cycle when revoke is retried after the cycle update failed', async () => {
+    cycleMocks.endComplimentaryEntitlementCycle
+      .mockRejectedValueOnce(new Error('cycle update failed'))
+      .mockResolvedValueOnce({ status: 'ended' })
+    const { client, calls } = createClient({
+      membership_access_overrides: [
+        {
+          data: [
+            {
+              id: 'override-1',
+              tier: 'elite_circle',
+              starts_at: '2026-01-01T00:00:00.000Z',
+              expires_at: null,
+              reason: 'Courtesy',
+            },
+          ],
+          error: null,
+        },
+        { data: [], error: null },
+      ],
+      moderation_actions: [{ data: null, error: null }],
+    })
+
+    const first = await revokeMembershipAccessOverride(client, {
+      isAdmin: true,
+      actorId: 'admin-1',
+      memberId: 'member-1',
+    })
+    expect(first).toEqual({ ok: false, error: 'cycle update failed' })
+    expect(cycleMocks.endComplimentaryEntitlementCycle).toHaveBeenCalledTimes(1)
+
+    const retry = await revokeMembershipAccessOverride(client, {
+      isAdmin: true,
+      actorId: 'admin-1',
+      memberId: 'member-1',
+    })
+    expect(retry).toEqual({ ok: true, revoked: false })
+    expect(auditCalls(calls)).toHaveLength(1)
+    expect(cycleMocks.endComplimentaryEntitlementCycle).toHaveBeenCalledTimes(2)
+    expect(cycleMocks.endComplimentaryEntitlementCycle).toHaveBeenLastCalledWith(
+      client,
+      { userId: 'member-1' }
+    )
   })
 })

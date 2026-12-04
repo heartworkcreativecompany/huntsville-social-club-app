@@ -4,7 +4,6 @@ import { complimentaryBenefitPackageForTier } from '@/lib/circle-benefit-package
 import {
   deactivateActiveCycles,
   loadActiveEntitlementCycle,
-  shouldRetainActiveEntitlementCycle,
   startEntitlementCycle,
 } from '@/lib/membership-billing-cycles'
 import {
@@ -101,15 +100,14 @@ async function loadMembershipBilling(
   return parseMembershipBilling(data?.membership_billing)
 }
 
-function tierChangeWindow(
-  now: Date,
+function windowStartingAt(
+  periodStart: Date,
   expiresAt: string | null
 ): { periodStart: Date; periodEnd: Date } | null {
-  const periodStart = now
-  let periodEnd = addUtcMonths(now, 1)
+  let periodEnd = addUtcMonths(periodStart, 1)
   if (expiresAt) {
     const expires = new Date(expiresAt)
-    if (Number.isNaN(expires.getTime()) || expires.getTime() <= now.getTime()) {
+    if (Number.isNaN(expires.getTime()) || expires.getTime() <= periodStart.getTime()) {
       return null
     }
     if (expires.getTime() < periodEnd.getTime()) periodEnd = expires
@@ -162,38 +160,30 @@ export async function ensureComplimentaryEntitlementCycle(
     return { status: ended.status === 'ended' ? 'ended' : 'inactive' }
   }
 
-  let window = input.tierChanged
-    ? tierChangeWindow(now, input.expiresAt)
-    : currentComplimentaryWindow({
-        startsAt: input.startsAt,
-        expiresAt: input.expiresAt,
-        now,
-      })
-  if (!window) return { status: 'inactive' }
+  const existing = input.tierChanged
+    ? null
+    : await loadActiveEntitlementCycle(admin, input.userId)
+  const periodEndMs = existing ? Date.parse(existing.period_end) : Number.NaN
+  const periodStillOpen =
+    existing != null && !Number.isNaN(periodEndMs) && periodEndMs > now.getTime()
+  const tierChanged =
+    input.tierChanged === true ||
+    (existing != null && periodStillOpen && existing.product_tier !== input.tier)
 
-  if (!input.tierChanged) {
-    const existing = await loadActiveEntitlementCycle(admin, input.userId)
-    if (
-      existing &&
-      Date.parse(existing.period_end) > now.getTime() &&
-      shouldRetainActiveEntitlementCycle(existing, window.periodStart)
-    ) {
-      return { status: 'kept', cycleId: existing.id }
-    }
-    // A tier change opens a period newer than the grant-date window. After
-    // that period ends, the next start has to be newer than the stored
-    // period_start or the replace function keeps the ended cycle.
-    const endedAt = existing ? Date.parse(existing.period_end) : Number.NaN
-    if (existing && !Number.isNaN(endedAt) && endedAt <= now.getTime()) {
-      const resumeAt = new Date(endedAt)
-      if (
-        resumeAt.getTime() > window.periodStart.getTime() &&
-        resumeAt.getTime() < window.periodEnd.getTime()
-      ) {
-        window = { periodStart: resumeAt, periodEnd: window.periodEnd }
-      }
-    }
+  if (existing && periodStillOpen && existing.product_tier === input.tier) {
+    return { status: 'kept', cycleId: existing.id }
   }
+
+  const window = tierChanged
+    ? windowStartingAt(now, input.expiresAt)
+    : existing && !Number.isNaN(periodEndMs) && periodEndMs <= now.getTime()
+      ? windowStartingAt(new Date(periodEndMs), input.expiresAt)
+      : currentComplimentaryWindow({
+          startsAt: input.startsAt,
+          expiresAt: input.expiresAt,
+          now,
+        })
+  if (!window) return { status: 'inactive' }
 
   const cycle = await startEntitlementCycle(admin, {
     userId: input.userId,

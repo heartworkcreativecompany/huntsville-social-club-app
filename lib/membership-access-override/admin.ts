@@ -347,6 +347,17 @@ export async function revokeMembershipAccessOverride(
   }
 
   if (!updated?.length) {
+    try {
+      await endComplimentaryEntitlementCycle(admin, { userId: input.memberId })
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Could not end the complimentary credit cycle.',
+      }
+    }
     return { ok: true, revoked: false }
   }
 
