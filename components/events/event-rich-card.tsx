@@ -12,6 +12,7 @@ import {
   isEventPast,
   memberGoingLabel,
 } from '@/lib/event-display'
+import { seatsCountedForAvailability } from '@/lib/event-attendance'
 import type { EventRegistrationDecision } from '@/lib/membership-tier-config'
 
 type EventRow = {
@@ -37,6 +38,7 @@ export default function EventRichCard({
   creatorLabel,
   additionalHostLabel = '',
   counts,
+  takenSeats = null,
   currentUserStatus,
   registrationPreview,
   capacity = null,
@@ -45,6 +47,8 @@ export default function EventRichCard({
   creatorLabel: string
   additionalHostLabel?: string
   counts: RsvpCounts
+  /** Full taken-seat count, including paid guests. Null falls back to members going. */
+  takenSeats?: number | null
   currentUserStatus: string | null
   registrationPreview?: EventRegistrationDecision | null
   /** Optional attendance max when set on the event. */
@@ -53,7 +57,10 @@ export default function EventRichCard({
   const coverSrc = eventCoverImage(event.id, event.cover_image_url)
   const isPast = isEventPast(event.starts_at, event.ends_at)
   const isCancelled = event.status === 'cancelled'
-  const spotsLabel = availabilityLabel(counts.going, capacity)
+  const spotsLabel = availabilityLabel(
+    seatsCountedForAvailability(takenSeats, counts.going),
+    capacity
+  )
   const rsvpActionLabel = eventRsvpActionLabel({
     currentUserStatus,
     registrationPreview: registrationPreview ?? null,

@@ -266,8 +266,11 @@ describe('attendee page guest access', () => {
     expect(page).toContain('AttendeeRosterSummary')
     expect(page).toContain("attendeeType: 'Member'")
     expect(page).toContain('paidGuestExportRows')
-    expect(page).not.toContain("from '@/lib/supabase/admin'")
-    expect(page).not.toContain('createAdminClient')
+    expect(page).toContain('loadAllRsvpCountRows(admin, [event.id])')
+    expect(page).toContain('countAttendeeRsvps(countRows)')
+    expect(page).toContain(
+      "rosterRows.filter((row) => isConfirmedGoingAttendee(row))"
+    )
     expect(page).not.toContain('service_role')
     expect(loader).toContain("from('guest_event_registrations')")
     expect(loader).toContain(".eq('status', 'paid')")

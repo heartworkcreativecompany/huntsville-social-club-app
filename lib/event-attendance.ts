@@ -33,6 +33,18 @@ export function isEventAtCapacity(
   return goingCount >= attendanceMax
 }
 
+/**
+ * Seats that count toward spots left. Use the full taken-seat count when the
+ * service-role load succeeds, including paid guests. Fall back to confirmed
+ * member RSVPs only when that load returns null.
+ */
+export function seatsCountedForAvailability(
+  takenSeats: number | null,
+  memberGoing: number
+): number {
+  return takenSeats ?? memberGoing
+}
+
 export function formatAttendanceMaxLabel(
   attendanceMax: number | null | undefined
 ): string | null {
