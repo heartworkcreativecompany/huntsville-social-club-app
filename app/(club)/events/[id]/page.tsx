@@ -60,8 +60,8 @@ import {
 import { loadEventTakenSeatCount } from '@/lib/event-seat-count'
 import { createAdminClient } from '@/lib/supabase/admin'
 import {
-  EVENT_RSVP_COUNT_COLUMNS,
   countAttendeeRsvps,
+  loadAllRsvpCountRows,
 } from '@/lib/event-rsvp-counts'
 import { loadMemberEntitlementsForViewer } from '@/lib/load-member-entitlements'
 import { evaluateEventRegistration } from '@/lib/membership-entitlements'
@@ -377,16 +377,12 @@ export default async function EventDetailPage({ params }: PageProps) {
     !isCancelled
 
   const admin = createAdminClient()
-  const adminCountResult = admin
-    ? await admin
-        .from('event_attendees')
-        .select(EVENT_RSVP_COUNT_COLUMNS)
-        .eq('event_id', event.id)
+  const countRows = admin
+    ? await loadAllRsvpCountRows(admin, [event.id])
     : null
-  const rsvpCounts =
-    adminCountResult && !adminCountResult.error && adminCountResult.data
-      ? countAttendeeRsvps(adminCountResult.data)
-      : countAttendeeRsvps(attendeeRows ?? [])
+  const rsvpCounts = countRows
+    ? countAttendeeRsvps(countRows)
+    : countAttendeeRsvps(attendeeRows ?? [])
   const takenSeats =
     event.attendance_max != null
       ? await loadEventTakenSeatCount(event.id)

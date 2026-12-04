@@ -1,4 +1,13 @@
 import { isConfirmedGoingAttendee } from '@/lib/event-rsvp-going'
+import { createAdminClient } from '@/lib/supabase/admin'
+
+type AdminClient = NonNullable<ReturnType<typeof createAdminClient>>
+
+export type RsvpCountRow = {
+  event_id: string
+  status: string | null
+  payment_status: string | null
+}
 
 export type EventRsvpCount = {
   going: number
@@ -57,6 +66,37 @@ export function countAttendeeRsvpsByEvent(
     byEvent[row.event_id] = counts
   }
   return byEvent
+}
+
+/**
+ * Read every matching attendee row. PostgREST stops a single select at 1000
+ * rows, so this pages until a short page comes back. An error on any page
+ * returns null and the caller keeps its existing fallback.
+ */
+export async function loadAllRsvpCountRows(
+  admin: AdminClient,
+  eventIds: string[]
+): Promise<RsvpCountRow[] | null> {
+  if (eventIds.length === 0) return []
+
+  const rows: RsvpCountRow[] = []
+  let from = 0
+
+  for (;;) {
+    const { data, error } = await admin
+      .from('event_attendees')
+      .select(EVENT_RSVP_COUNT_COLUMNS)
+      .in('event_id', eventIds)
+      .order('id')
+      .range(from, from + 999)
+
+    if (error) return null
+
+    const page = data ?? []
+    rows.push(...page)
+    if (page.length < 1000) return rows
+    from += 1000
+  }
 }
 
 /**

@@ -22,11 +22,12 @@ import {
 } from '@/lib/event-cover-image-column'
 import { loadEventHostMap } from '@/lib/event-host-store'
 import { loadEventTakenSeatCount } from '@/lib/event-seat-count'
+import { isEventPast } from '@/lib/event-display'
 import { createAdminClient } from '@/lib/supabase/admin'
 import {
-  EVENT_RSVP_COUNT_COLUMNS,
   countAttendeeRsvpsByEvent,
   countViewerVisibleRsvps,
+  loadAllRsvpCountRows,
 } from '@/lib/event-rsvp-counts'
 import {
   additionalHostLabel,
@@ -144,18 +145,18 @@ export default async function EventsPage() {
       }
     }
 
+    const openEventIds = visibleEvents
+      .filter((event) => !isEventPast(event.starts_at, event.ends_at))
+      .map((event) => event.id)
     const admin = createAdminClient()
-    const adminResult = admin
-      ? await admin
-          .from('event_attendees')
-          .select(EVENT_RSVP_COUNT_COLUMNS)
-          .in('event_id', eventIds)
+    const countRows = admin
+      ? await loadAllRsvpCountRows(admin, openEventIds)
       : null
 
     Object.assign(
       rsvpCountsByEvent,
-      adminResult && !adminResult.error && adminResult.data
-        ? countAttendeeRsvpsByEvent(adminResult.data)
+      countRows
+        ? countAttendeeRsvpsByEvent(countRows)
         : countViewerVisibleRsvps(attendeeRows ?? [])
     )
   }

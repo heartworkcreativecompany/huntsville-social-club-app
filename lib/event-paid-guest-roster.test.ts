@@ -266,8 +266,8 @@ describe('attendee page guest access', () => {
     expect(page).toContain('AttendeeRosterSummary')
     expect(page).toContain("attendeeType: 'Member'")
     expect(page).toContain('paidGuestExportRows')
-    expect(page).toContain('countAttendeeRsvps(adminCountResult.data)')
-    expect(page).toContain('select(EVENT_RSVP_COUNT_COLUMNS)')
+    expect(page).toContain('loadAllRsvpCountRows(admin, [event.id])')
+    expect(page).toContain('countAttendeeRsvps(countRows)')
     expect(page).toContain(
       "rosterRows.filter((row) => isConfirmedGoingAttendee(row))"
     )
