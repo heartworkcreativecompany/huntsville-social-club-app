@@ -22,6 +22,12 @@ import {
 } from '@/lib/event-cover-image-column'
 import { loadEventHostMap } from '@/lib/event-host-store'
 import { loadEventTakenSeatCount } from '@/lib/event-seat-count'
+import { createAdminClient } from '@/lib/supabase/admin'
+import {
+  EVENT_RSVP_COUNT_COLUMNS,
+  countAttendeeRsvpsByEvent,
+  countViewerVisibleRsvps,
+} from '@/lib/event-rsvp-counts'
 import {
   additionalHostLabel,
   primaryHostLabel,
@@ -136,19 +142,22 @@ export default async function EventsPage() {
       if (row.user_id === user.id) {
         currentUserStatusByEvent[row.event_id] = row.status
       }
-
-      if (!rsvpCountsByEvent[row.event_id]) {
-        rsvpCountsByEvent[row.event_id] = { going: 0, maybe: 0, not_going: 0 }
-      }
-
-      if (row.status === 'going') {
-        rsvpCountsByEvent[row.event_id].going += 1
-      } else if (row.status === 'maybe') {
-        rsvpCountsByEvent[row.event_id].maybe += 1
-      } else if (row.status === 'not_going') {
-        rsvpCountsByEvent[row.event_id].not_going += 1
-      }
     }
+
+    const admin = createAdminClient()
+    const adminResult = admin
+      ? await admin
+          .from('event_attendees')
+          .select(EVENT_RSVP_COUNT_COLUMNS)
+          .in('event_id', eventIds)
+      : null
+
+    Object.assign(
+      rsvpCountsByEvent,
+      adminResult && !adminResult.error && adminResult.data
+        ? countAttendeeRsvpsByEvent(adminResult.data)
+        : countViewerVisibleRsvps(attendeeRows ?? [])
+    )
   }
 
   const cappedEventIds = visibleEvents

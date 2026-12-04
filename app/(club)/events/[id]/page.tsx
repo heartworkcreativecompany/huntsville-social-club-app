@@ -58,6 +58,11 @@ import {
   seatsCountedForAvailability,
 } from '@/lib/event-attendance'
 import { loadEventTakenSeatCount } from '@/lib/event-seat-count'
+import { createAdminClient } from '@/lib/supabase/admin'
+import {
+  EVENT_RSVP_COUNT_COLUMNS,
+  countAttendeeRsvps,
+} from '@/lib/event-rsvp-counts'
 import { loadMemberEntitlementsForViewer } from '@/lib/load-member-entitlements'
 import { evaluateEventRegistration } from '@/lib/membership-entitlements'
 import type { EventAccessType } from '@/lib/membership-tier-config'
@@ -371,13 +376,17 @@ export default async function EventDetailPage({ params }: PageProps) {
     !isPast &&
     !isCancelled
 
-  const rsvpCounts = {
-    going:
-      attendeeRows?.filter((row) => isConfirmedGoingAttendee(row)).length ?? 0,
-    maybe: attendeeRows?.filter((row) => row.status === 'maybe').length ?? 0,
-    not_going:
-      attendeeRows?.filter((row) => row.status === 'not_going').length ?? 0,
-  }
+  const admin = createAdminClient()
+  const adminCountResult = admin
+    ? await admin
+        .from('event_attendees')
+        .select(EVENT_RSVP_COUNT_COLUMNS)
+        .eq('event_id', event.id)
+    : null
+  const rsvpCounts =
+    adminCountResult && !adminCountResult.error && adminCountResult.data
+      ? countAttendeeRsvps(adminCountResult.data)
+      : countAttendeeRsvps(attendeeRows ?? [])
   const takenSeats =
     event.attendance_max != null
       ? await loadEventTakenSeatCount(event.id)
