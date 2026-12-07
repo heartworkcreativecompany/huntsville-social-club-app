@@ -168,6 +168,9 @@ describe('in-person identity server actions', () => {
     expect(rpcCalls[0]?.args).not.toHaveProperty('actor_id')
     expect(rpcCalls[0]?.args).not.toHaveProperty('approved_by')
     expect(revalidatePath).toHaveBeenCalledWith('/admin/users/member-2')
+    expect(revalidatePath).toHaveBeenCalledWith('/members')
+    expect(revalidatePath).toHaveBeenCalledWith('/members/member-2')
+    expect(revalidatePath).toHaveBeenCalledWith('/profile')
   })
 
   it('does not refresh when the atomic write fails', async () => {
@@ -218,6 +221,9 @@ describe('in-person identity server actions', () => {
     ])
     expect(rpcCalls[0]?.args).not.toHaveProperty('actor_id')
     expect(revalidatePath).toHaveBeenCalledWith('/admin/users/member-2')
+    expect(revalidatePath).toHaveBeenCalledWith('/members')
+    expect(revalidatePath).toHaveBeenCalledWith('/members/member-2')
+    expect(revalidatePath).toHaveBeenCalledWith('/profile')
   })
 
   it('does not record a missing member', async () => {

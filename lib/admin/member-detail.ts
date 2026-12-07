@@ -23,8 +23,10 @@ import {
   billingStatusLabel,
   identityVerificationDisplayLabel,
   parseMembershipBilling,
+  parseVerificationState,
   type MembershipBilling,
   type SubscriptionStatus,
+  type VerificationState,
 } from '@/lib/membership-systems'
 import { membershipStatusLabel, resolveMembershipStatus } from '@/lib/membership'
 import { loadFreeRsvpsNeedingCancellation } from '@/lib/member-removal-db'
@@ -70,6 +72,8 @@ export type AdminMemberOverview = {
   identityVerificationStatus: string
   identityVerificationLabel: string
   identityVerifiedAt: string | null
+  /** Profile-check statuses used by the public Verified badge. No notes. */
+  publicVerificationState: VerificationState
   membershipDisplayStatus: string
   membershipSource: 'complimentary_override' | 'stripe'
   stripeSubscription: AdminSafeStripeSubscription
@@ -131,6 +135,7 @@ export function buildAdminMemberOverview(input: {
   discoveryIntent: string | null
   identityVerificationStatus: string | null
   identityVerifiedAt: string | null
+  verificationState?: unknown
   membershipBilling: unknown
   messagingSuspendedAt: string | null
   messagingSuspensionReason: string | null
@@ -183,6 +188,7 @@ export function buildAdminMemberOverview(input: {
       input.identityVerificationStatus
     ),
     identityVerifiedAt: input.identityVerifiedAt,
+    publicVerificationState: parseVerificationState(input.verificationState),
     membershipDisplayStatus:
       overrideActive && input.accessOverride
         ? `Complimentary access override — ${membershipAccessOverrideTierLabel(input.accessOverride.tier)}`
@@ -224,7 +230,7 @@ export async function loadAdminMemberDetail(
   const { data: member, error } = await admin
     .from('profiles')
     .select(
-      'id, email, full_name, role, application_status, membership_intent, location_area, location_city, connection_intents, connections_open_to, discovery_intent, identity_verification_status, identity_verified_at, membership_billing, messaging_suspended_at, messaging_suspension_reason, profile_revision_status, application_draft, removed_at'
+      'id, email, full_name, role, application_status, membership_intent, location_area, location_city, connection_intents, connections_open_to, discovery_intent, identity_verification_status, identity_verified_at, verification_state, membership_billing, messaging_suspended_at, messaging_suspension_reason, profile_revision_status, application_draft, removed_at'
     )
     .eq('id', input.memberId)
     .maybeSingle()
@@ -290,6 +296,7 @@ export async function loadAdminMemberDetail(
         discoveryIntent: member.discovery_intent,
         identityVerificationStatus: member.identity_verification_status,
         identityVerifiedAt: member.identity_verified_at,
+        verificationState: member.verification_state,
         membershipBilling: member.membership_billing,
         messagingSuspendedAt: member.messaging_suspended_at,
         messagingSuspensionReason: member.messaging_suspension_reason,
