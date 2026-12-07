@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import AdminInPersonIdentityVerification from '@/components/admin/admin-in-person-identity-verification'
+import AdminMemberPublicBadge from '@/components/admin/admin-member-public-badge'
 import AdminMemberBadgesManager from '@/components/admin/admin-member-badges-manager'
 import AdminPermanentMemberRemoval from '@/components/admin/admin-permanent-member-removal'
 import AdminMembershipAccessOverride from '@/components/admin/admin-membership-access-override'
@@ -126,6 +127,10 @@ export default async function AdminMemberDetailPage({ params }: PageProps) {
                 </h2>
                 <ApplicationStatusBadge status={overview.applicationStatus} />
                 <Badge variant="accent">{overview.role}</Badge>
+                <AdminMemberPublicBadge
+                  verificationState={overview.publicVerificationState}
+                  publicIdentity={acceptedIdentity}
+                />
                 {overview.removed ? <Badge variant="warning">Removed</Badge> : null}
                 {overview.publicProfileStatus === 'public' ? (
                   <Badge variant="success">Public profile</Badge>
