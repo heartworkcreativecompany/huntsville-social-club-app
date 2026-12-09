@@ -206,6 +206,10 @@ export async function startGuestEventCheckout(input: {
     ],
     success_url: `${origin}/events/${validated.eventId}?guest_checkout=success`,
     cancel_url: `${origin}/events/${validated.eventId}?guest_checkout=cancelled`,
+    // Order-level promotion codes can be entered at Checkout. A coupon
+    // restricted to an existing Stripe product does not match this line item:
+    // inline product_data creates a new product for the session.
+    allow_promotion_codes: true,
     metadata,
     payment_intent_data: { metadata },
   }

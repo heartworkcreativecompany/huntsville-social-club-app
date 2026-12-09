@@ -196,10 +196,16 @@ export function commitEventAdmission(
     input.admissionSource === 'premium_event_credit'
       ? Math.max(input.creditsRemaining ?? 0, 0)
       : null
+  const suppliedAmount =
+    typeof input.amountPaidCents === 'number' &&
+    Number.isInteger(input.amountPaidCents) &&
+    input.amountPaidCents >= 0
+      ? input.amountPaidCents
+      : null
   const amountPaidCents =
     registration.kind === 'guest_event_registration'
-      ? (registration.amountCents ?? 0)
-      : input.amountPaidCents ?? 0
+      ? (suppliedAmount ?? registration.amountCents ?? 0)
+      : (input.amountPaidCents ?? 0)
 
   const confirmed: AdmissionRow = {
     ...registration,

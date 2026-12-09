@@ -15,6 +15,11 @@ import {
 } from '@/lib/event-rsvp-pending-answer'
 import { confirmEventAdmission } from '@/lib/event-ticket-admission'
 import {
+  checkoutSessionHasDiscount,
+  checkoutSessionSettled,
+  collectedCheckoutAmountCents,
+} from '@/lib/stripe/checkout-collected-amount'
+import {
   EVENT_ATTENDEE_STATUS_SELECT,
   EVENT_ATTENDEE_STATUS_SELECT_WITH_ANSWER,
   goingPayloadWithPendingAnswer,
@@ -80,6 +85,10 @@ export function buildEventFeeCheckoutSessionParams(
     ],
     success_url: successUrl,
     cancel_url: cancelUrl,
+    // Order-level promotion codes can be entered at Checkout. A coupon
+    // restricted to an existing Stripe product does not match this line item:
+    // inline product_data creates a new product for the session.
+    allow_promotion_codes: true,
     client_reference_id: input.userId,
     metadata,
     payment_intent_data: {
@@ -229,6 +238,8 @@ export async function markEventFeePaidFromCheckout(session: {
   id: string
   metadata: Record<string, string> | null
   amount_total?: number | null
+  total_details?: { amount_discount?: number | null } | null
+  discounts?: ReadonlyArray<unknown> | null
   payment_intent?: string | { id: string } | null
   payment_status?: string | null
 }): Promise<{ ok: true } | { error: string }> {
@@ -267,6 +278,9 @@ export async function markEventFeePaidFromCheckout(session: {
         ? session.payment_intent.id
         : null
 
+  const issueTicket = checkoutSessionSettled(session)
+  const amountPaidCents = issueTicket ? memberPaidAmountCents(session) : null
+
   const { row: existing, answerColumnAvailable } =
     await loadExistingAttendeeForPaidConfirmation(admin, eventId, userId)
 
@@ -285,8 +299,8 @@ export async function markEventFeePaidFromCheckout(session: {
       existing.payment_status === 'waived' ||
       existing.payment_status === 'not_required')
   ) {
-    if (session.payment_status === 'paid' && existing.payment_status === 'paid') {
-      await confirmPaidMemberTicket(admin, session, eventId, userId)
+    if (issueTicket && existing.payment_status === 'paid') {
+      await confirmPaidMemberTicket(admin, eventId, userId, amountPaidCents)
     }
     if (!answerColumnAvailable) {
       return { ok: true }
@@ -425,11 +439,12 @@ export async function markEventFeePaidFromCheckout(session: {
       stripe_checkout_session_id: session.id,
       stripe_payment_intent_id: paymentIntentId,
       fee_cents: session.metadata?.fee_cents ?? null,
+      amount_paid_cents: amountPaidCents,
     },
   })
 
-  if (session.payment_status === 'paid') {
-    await confirmPaidMemberTicket(admin, session, eventId, userId)
+  if (issueTicket) {
+    await confirmPaidMemberTicket(admin, eventId, userId, amountPaidCents)
   }
 
   return { ok: true }
@@ -437,19 +452,19 @@ export async function markEventFeePaidFromCheckout(session: {
 
 async function confirmPaidMemberTicket(
   admin: SupabaseClient<Database>,
-  session: {
-    amount_total?: number | null
-    metadata: Record<string, string> | null
-  },
   eventId: string,
-  userId: string
+  userId: string,
+  amountPaidCents: number | null
 ) {
+  if (amountPaidCents == null) {
+    throw new Error('confirm_failed')
+  }
   const confirmed = await confirmEventAdmission(admin, {
     registrationKind: 'event_attendee',
     eventId,
     userId,
     admissionSource: 'paid',
-    amountPaidCents: memberPaidAmountCents(session),
+    amountPaidCents,
     paymentStatus: 'paid',
     creditsRemaining: null,
   })
@@ -460,12 +475,17 @@ async function confirmPaidMemberTicket(
 
 function memberPaidAmountCents(session: {
   amount_total?: number | null
+  total_details?: { amount_discount?: number | null } | null
+  discounts?: ReadonlyArray<unknown> | null
   metadata: Record<string, string> | null
 }): number {
   if (typeof session.amount_total === 'number') {
-    if (Number.isInteger(session.amount_total) && session.amount_total > 0) {
-      return session.amount_total
-    }
+    const collected = collectedCheckoutAmountCents(session)
+    if (collected == null) throw new Error('confirm_failed')
+    return collected
+  }
+
+  if (checkoutSessionHasDiscount(session)) {
     throw new Error('confirm_failed')
   }
 

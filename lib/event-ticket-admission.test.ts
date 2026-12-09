@@ -463,11 +463,12 @@ describe('ticket confirmation call sites', () => {
     expect(writeFailure).not.toContain('confirmEventAdmission')
   })
 
-  it('confirms a member fee only when Checkout payment_status is paid', () => {
+  it('confirms a member fee for a paid checkout or a completed zero total', () => {
     expect(checkout.indexOf("session.payment_status !== 'paid'")).toBeLessThan(
       checkout.indexOf('await confirmEventAdmission')
     )
-    expect(checkout).toContain("session.payment_status === 'paid' && existing.payment_status === 'paid'")
+    expect(checkout).toContain('checkoutSessionSettled(session)')
+    expect(checkout).toContain('amount_paid_cents: amountPaidCents')
     expect(checkout).toContain('session.amount_total')
     expect(checkout).toContain("throw new Error('confirm_failed')")
     expect(checkout).not.toContain('retryEventTicketEmail')
@@ -485,7 +486,10 @@ describe('ticket confirmation call sites', () => {
     expect(expired).not.toContain('retryEventTicketEmail')
     expect(guest).toContain("throw new Error('confirm_failed')")
     expect(guest).not.toContain('retryEventTicketEmail')
-    expect(guest.indexOf("session.payment_status !== 'paid'")).toBeLessThan(
+    expect(guest.indexOf('checkoutSessionSettled(session)')).toBeLessThan(
+      guest.indexOf('await confirmEventAdmission')
+    )
+    expect(guest.indexOf('payment_amount_unconfirmed')).toBeLessThan(
       guest.indexOf('await confirmEventAdmission')
     )
   })
@@ -517,6 +521,24 @@ describe('ticket confirmation call sites', () => {
     )
     expect(sql).toContain('grant all on table public.event_ticket_emails to service_role')
     expect(sql).not.toMatch(/create policy[\s\S]*event_ticket_emails/i)
+  })
+
+  it('records a supplied guest amount, including zero, before the list price', () => {
+    const collected = readFileSync(
+      resolve(
+        process.cwd(),
+        'supabase/migrations/20261209120000_event_checkout_collected_amount.sql'
+      ),
+      'utf8'
+    )
+    const choice = collected.slice(
+      collected.indexOf('if p_amount_paid_cents is not null then'),
+      collected.indexOf('existing_code := guest.confirmation_code')
+    )
+    expect(choice.indexOf('paid_amount := p_amount_paid_cents')).toBeLessThan(
+      choice.indexOf('paid_amount := guest.amount_cents')
+    )
+    expect(collected).toContain('amount_paid_cents = coalesce(guest_event_registrations.amount_paid_cents, paid_amount)')
   })
 })
 

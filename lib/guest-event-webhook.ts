@@ -3,6 +3,11 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/lib/database.types'
 import { GUEST_EVENT_FEE_CHECKOUT_TYPE } from '@/lib/guest-event-fee'
 import { confirmEventAdmission } from '@/lib/event-ticket-admission'
+import {
+  checkoutSessionHasDiscount,
+  checkoutSessionSettled,
+  collectedCheckoutAmountCents,
+} from '@/lib/stripe/checkout-collected-amount'
 
 type AdminClient = SupabaseClient<Database>
 
@@ -55,15 +60,20 @@ export async function applyGuestCheckoutSessionCompleted(
   const registrationId = registrationIdFromSession(session)
   if (!registrationId) refuseGuestPayment(null, 'missing_registration')
 
-  if (session.payment_status !== 'paid') {
+  if (!checkoutSessionSettled(session)) {
     refuseGuestPayment(registrationId, 'payment_not_paid')
+  }
+
+  const amountPaidCents = guestAmountPaidCents(session)
+  if (amountPaidCents === 'unconfirmed') {
+    refuseGuestPayment(registrationId, 'payment_amount_unconfirmed')
   }
 
   const row = await loadMatchingRegistration(admin, registrationId, session.id)
   if (!row) refuseGuestPayment(registrationId, 'registration_not_found')
 
   if (row.status === 'paid') {
-    await confirmPaidGuestTicket(admin, session, row.id)
+    await confirmPaidGuestTicket(admin, session, row.id, amountPaidCents)
     return
   }
 
@@ -92,13 +102,25 @@ export async function applyGuestCheckoutSessionCompleted(
     refuseGuestPayment(row.id, 'update_failed')
   }
 
-  await confirmPaidGuestTicket(admin, session, row.id)
+  await confirmPaidGuestTicket(admin, session, row.id, amountPaidCents)
+}
+
+function guestAmountPaidCents(
+  session: Stripe.Checkout.Session
+): number | null | 'unconfirmed' {
+  if (typeof session.amount_total === 'number') {
+    const collected = collectedCheckoutAmountCents(session)
+    return collected == null ? 'unconfirmed' : collected
+  }
+  if (checkoutSessionHasDiscount(session)) return 'unconfirmed'
+  return null
 }
 
 async function confirmPaidGuestTicket(
   admin: AdminClient,
   session: Stripe.Checkout.Session,
-  registrationId: string
+  registrationId: string,
+  amountPaidCents: number | null
 ) {
   const eventId = session.metadata?.event_id
   if (!eventId) throw new Error('confirm_failed')
@@ -108,7 +130,7 @@ async function confirmPaidGuestTicket(
     eventId,
     registrationId,
     admissionSource: 'paid',
-    amountPaidCents: null,
+    amountPaidCents,
     creditsRemaining: null,
   })
   if (!confirmed.ok) {

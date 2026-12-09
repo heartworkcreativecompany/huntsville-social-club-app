@@ -1,9 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import type Stripe from 'stripe'
+import type { ConfirmEventAdmissionResult } from '@/lib/event-ticket-admission'
 
 const ticketMail = vi.hoisted(() => ({
-  confirmEventAdmission: vi.fn(async () => ({
-    ok: true as const,
+  confirmEventAdmission: vi.fn(async (): Promise<ConfirmEventAdmissionResult> => ({
+    ok: true,
     alreadyConfirmed: false,
     confirmationCode: 'AB23CD45',
     emailSent: true,
@@ -250,6 +251,7 @@ describe('buildEventFeeCheckoutSessionParams', () => {
         },
       },
     ])
+    expect(params.allow_promotion_codes).toBe(true)
     expect(params.metadata).toMatchObject({
       checkout_type: EVENT_FEE_CHECKOUT_TYPE,
       type: EVENT_FEE_CHECKOUT_TYPE,
@@ -940,11 +942,88 @@ describe('markEventFeePaidFromCheckout', () => {
     )
   })
 
-  it('fails confirmation when a paid checkout has no positive amount', async () => {
+  it('confirms a 100% discount and records zero instead of the list price', async () => {
+    for (const paymentStatus of ['paid', 'no_payment_required'] as const) {
+      upsertState.inserts = []
+      upsertState.ledger = []
+      upsertState.existing = null
+      ticketMail.confirmEventAdmission.mockClear()
+
+      const result = await markEventFeePaidFromCheckout({
+        id: 'cs_test',
+        amount_total: 0,
+        total_details: { amount_discount: 2500 },
+        metadata: {
+          type: 'event_fee',
+          event_id: 'evt_1',
+          user_id: 'user_1',
+          fee_cents: '2500',
+        },
+        payment_status: paymentStatus,
+      })
+
+      expect(result).toEqual({ ok: true })
+      expect(upsertState.inserts).toHaveLength(1)
+      expect(upsertState.inserts[0]).toMatchObject({
+        status: 'going',
+        payment_status: 'paid',
+      })
+      expect(upsertState.ledger[0]).toMatchObject({
+        metadata: { fee_cents: '2500', amount_paid_cents: 0 },
+      })
+      expect(ticketMail.confirmEventAdmission).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          admissionSource: 'paid',
+          amountPaidCents: 0,
+          paymentStatus: 'paid',
+        })
+      )
+    }
+  })
+
+  it('records a partial discount from amount_total, not the original fee', async () => {
+    await markEventFeePaidFromCheckout({
+      id: 'cs_test',
+      amount_total: 1500,
+      total_details: { amount_discount: 1000 },
+      metadata: {
+        type: 'event_fee',
+        event_id: 'evt_1',
+        user_id: 'user_1',
+        fee_cents: '2500',
+      },
+      payment_status: 'paid',
+    })
+
+    expect(ticketMail.confirmEventAdmission).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ amountPaidCents: 1500 })
+    )
+    expect(upsertState.ledger[0]).toMatchObject({
+      metadata: { fee_cents: '2500', amount_paid_cents: 1500 },
+    })
+    expect(JSON.stringify(upsertState.ledger[0])).not.toContain('"amount_paid_cents":2500')
+  })
+
+  it('reads a missing total from the Checkout Session discount fields', async () => {
+    const discounted = {
+      amount_total: null,
+      total_details: {
+        amount_discount: 1000,
+        amount_shipping: 0,
+        amount_tax: 0,
+      },
+      discounts: [{ coupon: null, promotion_code: 'promo_partial' }],
+    } satisfies Pick<
+      Stripe.Checkout.Session,
+      'amount_total' | 'total_details' | 'discounts'
+    >
+
     await expect(
       markEventFeePaidFromCheckout({
         id: 'cs_test',
-        amount_total: 0,
+        ...discounted,
         metadata: {
           type: 'event_fee',
           event_id: 'evt_1',
@@ -955,8 +1034,106 @@ describe('markEventFeePaidFromCheckout', () => {
       })
     ).rejects.toThrow('confirm_failed')
 
+    expect(upsertState.inserts).toHaveLength(0)
     expect(ticketMail.confirmEventAdmission).not.toHaveBeenCalled()
+
+    const undiscounted = {
+      amount_total: null,
+      total_details: {
+        amount_discount: 0,
+        amount_shipping: null,
+        amount_tax: 0,
+      },
+      discounts: null,
+    } satisfies Pick<
+      Stripe.Checkout.Session,
+      'amount_total' | 'total_details' | 'discounts'
+    >
+
+    await markEventFeePaidFromCheckout({
+      id: 'cs_test',
+      ...undiscounted,
+      metadata: {
+        type: 'event_fee',
+        event_id: 'evt_1',
+        user_id: 'user_1',
+        fee_cents: '2500',
+      },
+      payment_status: 'paid',
+    })
+
+    expect(ticketMail.confirmEventAdmission).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ amountPaidCents: 2500 })
+    )
+  })
+
+  it('does not use the original fee when a discount has no collected amount', async () => {
+    await expect(
+      markEventFeePaidFromCheckout({
+        id: 'cs_test',
+        total_details: { amount_discount: 1000 },
+        metadata: {
+          type: 'event_fee',
+          event_id: 'evt_1',
+          user_id: 'user_1',
+          fee_cents: '2500',
+        },
+        payment_status: 'paid',
+      })
+    ).rejects.toThrow('confirm_failed')
+
+    expect(upsertState.inserts).toHaveLength(0)
+    expect(upsertState.ledger).toHaveLength(0)
+    expect(ticketMail.confirmEventAdmission).not.toHaveBeenCalled()
+  })
+
+  it('keeps a zero-total checkout off a full event', async () => {
+    upsertState.goingCount = 2
+    upsertState.attendanceMax = 2
+
+    const result = await markEventFeePaidFromCheckout({
+      id: 'cs_test',
+      amount_total: 0,
+      metadata: {
+        type: 'event_fee',
+        event_id: 'evt_1',
+        user_id: 'user_1',
+        fee_cents: '2500',
+      },
+      payment_status: 'no_payment_required',
+    })
+
+    expect(result).toEqual({ error: 'This event is at capacity.' })
+    expect(upsertState.inserts).toHaveLength(0)
+    expect(ticketMail.confirmEventAdmission).not.toHaveBeenCalled()
+  })
+
+  it('retries one zero-total ticket without a second registration', async () => {
+    const session = {
+      id: 'cs_test',
+      amount_total: 0,
+      metadata: {
+        type: 'event_fee',
+        checkout_type: 'event_fee',
+        event_id: 'evt_1',
+        user_id: 'user_1',
+        fee_cents: '2500',
+      },
+      payment_status: 'no_payment_required' as const,
+    }
+
+    await markEventFeePaidFromCheckout(session)
+    upsertState.existing = { status: 'going', payment_status: 'paid' }
+    await markEventFeePaidFromCheckout(session)
+
     expect(upsertState.inserts).toHaveLength(1)
+    expect(ticketMail.confirmEventAdmission).toHaveBeenCalledTimes(2)
+    expect(ticketMail.confirmEventAdmission).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      expect.objectContaining({ amountPaidCents: 0 })
+    )
   })
 
   it('returns 500 and does not mark the Stripe event processed when confirmation fails', async () => {
@@ -1002,5 +1179,68 @@ describe('markEventFeePaidFromCheckout', () => {
       status: 'going',
       payment_status: 'paid',
     })
+  })
+
+  it('redelivers a paid member checkout after confirmation fails', async () => {
+    ticketMail.confirmEventAdmission
+      .mockResolvedValueOnce({ ok: false, error: 'confirm_failed' })
+      .mockResolvedValueOnce({
+        ok: true,
+        alreadyConfirmed: false,
+        confirmationCode: 'AB23CD45',
+        emailSent: true,
+      })
+    webhookHarness.mark.mockClear()
+    process.env.STRIPE_WEBHOOK_SECRET = 'test-webhook-secret'
+    webhookHarness.event = {
+      id: 'evt_member_retry',
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_test',
+          mode: 'payment',
+          payment_status: 'paid',
+          amount_total: 1500,
+          total_details: {
+            amount_discount: 1000,
+            amount_shipping: 0,
+            amount_tax: 0,
+          },
+          discounts: [{ coupon: null, promotion_code: 'promo_partial' }],
+          metadata: {
+            type: 'event_fee',
+            checkout_type: 'event_fee',
+            event_id: 'evt_1',
+            user_id: 'user_1',
+            fee_cents: '2500',
+          },
+        },
+      },
+    } as unknown as Stripe.Event
+
+    const request = () =>
+      POST(
+        new Request('https://example.com/api/stripe/webhook', {
+          method: 'POST',
+          headers: { 'stripe-signature': 't=1,v1=test' },
+          body: '{}',
+        })
+      )
+
+    const failed = await request()
+    expect(failed.status).toBe(500)
+    expect(webhookHarness.mark).not.toHaveBeenCalled()
+    expect(upsertState.inserts).toHaveLength(1)
+
+    upsertState.existing = { status: 'going', payment_status: 'paid' }
+    const retried = await request()
+    expect(retried.status).toBe(200)
+    expect(webhookHarness.mark).toHaveBeenCalledTimes(1)
+    expect(ticketMail.confirmEventAdmission).toHaveBeenCalledTimes(2)
+    expect(ticketMail.confirmEventAdmission).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ amountPaidCents: 1500 })
+    )
+    expect(upsertState.inserts).toHaveLength(1)
   })
 })

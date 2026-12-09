@@ -163,6 +163,26 @@ describe('reconcileGuestPayment', () => {
     }
   )
 
+  it('marks a completed zero-total session paid', async () => {
+    const db = createHarness(pendingRow())
+    db.retrieve.mockResolvedValueOnce(
+      paidSession({
+        payment_status: 'no_payment_required',
+        payment_intent: null,
+        amount_total: 0,
+      })
+    )
+    const outcome = await reconcileGuestPayment(
+      db.admin as unknown as SupabaseClient<Database>,
+      db.stripe,
+      REGISTRATION_ID,
+      { dryRun: false }
+    )
+    expect(outcome).toBe('marked_paid')
+    expect(db.row.status).toBe('paid')
+    expect(db.row.stripe_payment_intent_id).toBeNull()
+  })
+
   it('refuses an unpaid session', async () => {
     const db = createHarness(pendingRow())
     db.retrieve.mockResolvedValueOnce(paidSession({ payment_status: 'unpaid' }))

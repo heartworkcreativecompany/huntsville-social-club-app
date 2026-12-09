@@ -2,6 +2,7 @@ import type Stripe from 'stripe'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/lib/database.types'
 import { GUEST_EVENT_FEE_CHECKOUT_TYPE } from '@/lib/guest-event-fee'
+import { checkoutSessionSettled } from '@/lib/stripe/checkout-collected-amount'
 
 type AdminClient = SupabaseClient<Database>
 
@@ -42,7 +43,7 @@ function sessionPaysThisRow(
   const metadata = session.metadata ?? {}
   return (
     session.status === 'complete' &&
-    session.payment_status === 'paid' &&
+    checkoutSessionSettled(session) &&
     metadata.checkout_type === GUEST_EVENT_FEE_CHECKOUT_TYPE &&
     metadata.guest_registration_id === row.id &&
     metadata.event_id === row.event_id
