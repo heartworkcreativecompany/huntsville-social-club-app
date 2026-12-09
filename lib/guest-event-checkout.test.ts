@@ -269,6 +269,7 @@ describe('startGuestEventCheckout', () => {
       guest_registration_id: REGISTRATION_ID,
       event_id: EVENT_ID,
     })
+    expect(params.allow_promotion_codes).toBe(true)
     expect(params.line_items).toEqual([
       {
         quantity: 1,

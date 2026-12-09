@@ -285,6 +285,118 @@ describe('guest event fee webhook', () => {
     expect(logged).not.toContain(EMAIL)
   })
 
+  it('records a partial guest discount instead of the reserved price', async () => {
+    const db = createAdmin([
+      {
+        id: REGISTRATION_ID,
+        status: 'pending_payment',
+        stripe_checkout_session_id: SESSION_ID,
+      },
+    ])
+
+    await applyGuestCheckoutSessionCompleted(
+      db.admin as unknown as SupabaseClient<Database>,
+      paidSession({
+        amount_total: 1500,
+        total_details: { amount_discount: 1000, amount_shipping: 0, amount_tax: 0 },
+      })
+    )
+
+    expect(db.rows[0]?.status).toBe('paid')
+    expect(ticketMail.confirmEventAdmission).toHaveBeenCalledWith(
+      db.admin,
+      expect.objectContaining({
+        registrationKind: 'guest_event_registration',
+        admissionSource: 'paid',
+        amountPaidCents: 1500,
+      })
+    )
+  })
+
+  it('confirms a guest 100% discount with a zero amount paid', async () => {
+    const db = createAdmin([
+      {
+        id: REGISTRATION_ID,
+        status: 'pending_payment',
+        stripe_checkout_session_id: SESSION_ID,
+      },
+    ])
+
+    await applyGuestCheckoutSessionCompleted(
+      db.admin as unknown as SupabaseClient<Database>,
+      paidSession({
+        payment_status: 'no_payment_required',
+        payment_intent: null,
+        amount_total: 0,
+        total_details: { amount_discount: 2500, amount_shipping: 0, amount_tax: 0 },
+      })
+    )
+
+    expect(db.rows[0]).toMatchObject({
+      status: 'paid',
+      stripe_payment_intent_id: null,
+    })
+    expect(ticketMail.confirmEventAdmission).toHaveBeenCalledWith(
+      db.admin,
+      expect.objectContaining({ amountPaidCents: 0 })
+    )
+  })
+
+  it('refuses a Checkout Session whose discount fields omit amount_total', async () => {
+    const db = createAdmin([
+      {
+        id: REGISTRATION_ID,
+        status: 'pending_payment',
+        stripe_checkout_session_id: SESSION_ID,
+      },
+    ])
+    const session = {
+      amount_total: null,
+      total_details: {
+        amount_discount: 1000,
+        amount_shipping: 0,
+        amount_tax: 0,
+      },
+      discounts: [{ coupon: null, promotion_code: 'promo_partial' }],
+    } satisfies Pick<
+      Stripe.Checkout.Session,
+      'amount_total' | 'total_details' | 'discounts'
+    >
+
+    await expect(
+      applyGuestCheckoutSessionCompleted(
+        db.admin as unknown as SupabaseClient<Database>,
+        paidSession(session)
+      )
+    ).rejects.toThrow('payment_amount_unconfirmed')
+
+    expect(db.rows[0]?.status).toBe('pending_payment')
+    expect(ticketMail.confirmEventAdmission).not.toHaveBeenCalled()
+  })
+
+  it('does not confirm a discounted guest checkout without the collected amount', async () => {
+    const db = createAdmin([
+      {
+        id: REGISTRATION_ID,
+        status: 'pending_payment',
+        stripe_checkout_session_id: SESSION_ID,
+      },
+    ])
+
+    await expect(
+      applyGuestCheckoutSessionCompleted(
+        db.admin as unknown as SupabaseClient<Database>,
+        paidSession({
+          total_details: { amount_discount: 1000, amount_shipping: 0, amount_tax: 0 },
+        })
+      )
+    ).rejects.toThrow('payment_amount_unconfirmed')
+
+    expect(db.rows[0]?.status).toBe('pending_payment')
+    expect(db.updates).toHaveLength(0)
+    expect(ticketMail.confirmEventAdmission).not.toHaveBeenCalled()
+  })
+
   it('does not record an unpaid guest checkout as applied', async () => {
     const db = createAdmin([
       {

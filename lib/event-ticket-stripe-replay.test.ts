@@ -50,15 +50,26 @@ function paidRegistration(overrides: Partial<AdmissionRow> = {}): AdmissionRow {
   }
 }
 
-function createReplayAdmin(initial: AdmissionRow) {
+function createReplayAdmin(
+  initial: AdmissionRow,
+  options: { failConfirmations?: number } = {}
+) {
   let current = initial
   let outbox: TicketEmailRow | null = null
   let codes = 0
   let tokens = 0
+  let failuresLeft = options.failConfirmations ?? 0
 
   const admin = {
     async rpc(fn: string, args: Record<string, unknown>) {
       if (fn === 'confirm_event_admission') {
+        if (failuresLeft > 0) {
+          failuresLeft -= 1
+          return {
+            data: null,
+            error: { code: '57014', message: 'confirm_failed' },
+          }
+        }
         const next = commitEventAdmission(
           current,
           outbox,
@@ -262,7 +273,7 @@ describe('paid webhook replays', () => {
         guest_registration_id: GUEST_REGISTRATION_ID,
         event_id: GUEST_EVENT_ID,
       },
-    } as Stripe.Checkout.Session
+    } as unknown as Stripe.Checkout.Session
 
     await applyGuestCheckoutSessionCompleted(memory.admin, session)
     await applyGuestCheckoutSessionCompleted(memory.admin, session)
@@ -271,6 +282,185 @@ describe('paid webhook replays', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0]).toContain('Confirmation code: AB23CD45')
     expect(memory.snapshot().registration.confirmationCode).toBe('AB23CD45')
+    expect(memory.snapshot().codes).toBe(1)
+  })
+
+  it('keeps a member zero-total ticket at zero when the webhook is replayed', async () => {
+    const memory = createReplayAdmin(paidRegistration())
+    harness.admin = memory.admin
+    const session = {
+      id: 'cs_member_free',
+      amount_total: 0,
+      total_details: { amount_discount: 2500 },
+      metadata: {
+        type: 'event_fee',
+        checkout_type: 'event_fee',
+        event_id: MEMBER_EVENT_ID,
+        user_id: MEMBER_USER_ID,
+        fee_cents: '2500',
+      },
+      payment_status: 'no_payment_required' as const,
+    }
+
+    await markEventFeePaidFromCheckout(session)
+    await markEventFeePaidFromCheckout(session)
+
+    const sent = sentEmailBodies()
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toContain('Paid: $0.00')
+    expect(sent[0]).not.toContain('$25.00')
+    expect(memory.snapshot().registration.amountPaidCents).toBe(0)
+    expect(memory.snapshot().codes).toBe(1)
+  })
+
+  it('issues one guest ticket for a partial discount and keeps it on replay', async () => {
+    const memory = createReplayAdmin(
+      paidRegistration({
+        id: GUEST_REGISTRATION_ID,
+        kind: 'guest_event_registration',
+        eventId: GUEST_EVENT_ID,
+        userId: null,
+        status: 'paid',
+        paymentStatus: null,
+        amountCents: 1800,
+      })
+    )
+    const session = {
+      id: 'cs_guest_partial',
+      mode: 'payment',
+      payment_status: 'paid',
+      amount_total: 900,
+      total_details: { amount_discount: 900, amount_shipping: 0, amount_tax: 0 },
+      metadata: {
+        checkout_type: 'guest_event_fee',
+        guest_registration_id: GUEST_REGISTRATION_ID,
+        event_id: GUEST_EVENT_ID,
+      },
+    } as unknown as Stripe.Checkout.Session
+
+    await applyGuestCheckoutSessionCompleted(memory.admin, session)
+    await applyGuestCheckoutSessionCompleted(memory.admin, session)
+
+    const sent = sentEmailBodies()
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toContain('Paid: $9.00')
+    expect(sent[0]).not.toContain('$18.00')
+    expect(memory.snapshot().registration.amountPaidCents).toBe(900)
+    expect(memory.snapshot().codes).toBe(1)
+  })
+
+  it('issues one guest ticket for a 100% discount and keeps zero on replay', async () => {
+    const memory = createReplayAdmin(
+      paidRegistration({
+        id: GUEST_REGISTRATION_ID,
+        kind: 'guest_event_registration',
+        eventId: GUEST_EVENT_ID,
+        userId: null,
+        status: 'paid',
+        paymentStatus: null,
+        amountCents: 1800,
+      })
+    )
+    const session = {
+      id: 'cs_guest_free',
+      mode: 'payment',
+      payment_status: 'no_payment_required',
+      amount_total: 0,
+      total_details: { amount_discount: 1800, amount_shipping: 0, amount_tax: 0 },
+      metadata: {
+        checkout_type: 'guest_event_fee',
+        guest_registration_id: GUEST_REGISTRATION_ID,
+        event_id: GUEST_EVENT_ID,
+      },
+    } as unknown as Stripe.Checkout.Session
+
+    await applyGuestCheckoutSessionCompleted(memory.admin, session)
+    await applyGuestCheckoutSessionCompleted(memory.admin, session)
+
+    const sent = sentEmailBodies()
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toContain('Paid: $0.00')
+    expect(sent[0]).not.toContain('$18.00')
+    expect(memory.snapshot().registration.amountPaidCents).toBe(0)
+    expect(memory.snapshot().codes).toBe(1)
+  })
+
+  it('confirms an already-paid member once after confirmation fails', async () => {
+    const memory = createReplayAdmin(paidRegistration(), { failConfirmations: 1 })
+    harness.admin = memory.admin
+    const session = {
+      id: 'cs_member_retry',
+      amount_total: 1500,
+      total_details: { amount_discount: 1000 },
+      metadata: {
+        type: 'event_fee',
+        checkout_type: 'event_fee',
+        event_id: MEMBER_EVENT_ID,
+        user_id: MEMBER_USER_ID,
+        fee_cents: '2500',
+      },
+      payment_status: 'paid' as const,
+    }
+
+    await expect(markEventFeePaidFromCheckout(session)).rejects.toThrow('confirm_failed')
+    expect(memory.snapshot().outbox).toBeNull()
+    expect(memory.snapshot().codes).toBe(0)
+    expect(sentEmailBodies()).toHaveLength(0)
+
+    await markEventFeePaidFromCheckout(session)
+    await markEventFeePaidFromCheckout(session)
+
+    expect(sentEmailBodies()).toHaveLength(1)
+    expect(sentEmailBodies()[0]).toContain('Paid: $15.00')
+    expect(sentEmailBodies()[0]).not.toContain('$25.00')
+    expect(memory.snapshot().outbox?.id).toBe('outbox-1')
+    expect(memory.snapshot().registration.confirmationCode).toBe('AB23CD45')
+    expect(memory.snapshot().registration.amountPaidCents).toBe(1500)
+    expect(memory.snapshot().codes).toBe(1)
+  })
+
+  it('confirms an already-paid guest once after confirmation fails', async () => {
+    const memory = createReplayAdmin(
+      paidRegistration({
+        id: GUEST_REGISTRATION_ID,
+        kind: 'guest_event_registration',
+        eventId: GUEST_EVENT_ID,
+        userId: null,
+        status: 'paid',
+        paymentStatus: null,
+        amountCents: 2500,
+      }),
+      { failConfirmations: 1 }
+    )
+    const session = {
+      id: 'cs_guest_retry',
+      mode: 'payment',
+      payment_status: 'paid',
+      amount_total: 1500,
+      total_details: { amount_discount: 1000, amount_shipping: 0, amount_tax: 0 },
+      metadata: {
+        checkout_type: 'guest_event_fee',
+        guest_registration_id: GUEST_REGISTRATION_ID,
+        event_id: GUEST_EVENT_ID,
+      },
+    } as unknown as Stripe.Checkout.Session
+
+    await expect(
+      applyGuestCheckoutSessionCompleted(memory.admin, session)
+    ).rejects.toThrow('confirm_failed')
+    expect(memory.snapshot().outbox).toBeNull()
+    expect(memory.snapshot().registration.confirmationCode).toBeNull()
+    expect(sentEmailBodies()).toHaveLength(0)
+
+    await applyGuestCheckoutSessionCompleted(memory.admin, session)
+    await applyGuestCheckoutSessionCompleted(memory.admin, session)
+
+    expect(sentEmailBodies()).toHaveLength(1)
+    expect(sentEmailBodies()[0]).toContain('Paid: $15.00')
+    expect(sentEmailBodies()[0]).not.toContain('$25.00')
+    expect(memory.snapshot().outbox?.id).toBe('outbox-1')
+    expect(memory.snapshot().registration.confirmationCode).toBe('AB23CD45')
+    expect(memory.snapshot().registration.amountPaidCents).toBe(1500)
     expect(memory.snapshot().codes).toBe(1)
   })
 })

@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type Stripe from 'stripe'
+import type { ConfirmEventAdmissionResult } from '@/lib/event-ticket-admission'
 
 const ticketMail = vi.hoisted(() => ({
-  confirmEventAdmission: vi.fn(async () => ({
-    ok: true as const,
+  confirmEventAdmission: vi.fn(async (): Promise<ConfirmEventAdmissionResult> => ({
+    ok: true,
     alreadyConfirmed: false,
     confirmationCode: 'AB23CD45',
     emailSent: true,
@@ -231,6 +232,36 @@ describe('guest checkout webhook route', () => {
     expect(response.status).toBe(500)
     expect(await response.json()).toMatchObject({ error: 'confirm_failed' })
     expect(harness.mark).not.toHaveBeenCalled()
+    expect(harness.rows[0]?.status).toBe('paid')
+  })
+
+  it('redelivers a paid guest checkout after confirmation fails', async () => {
+    ticketMail.confirmEventAdmission
+      .mockResolvedValueOnce({ ok: false, error: 'confirm_failed' })
+      .mockResolvedValueOnce({
+        ok: true,
+        alreadyConfirmed: false,
+        confirmationCode: 'AB23CD45',
+        emailSent: true,
+      })
+
+    const failed = await postWebhook()
+    expect(failed.status).toBe(500)
+    expect(harness.mark).not.toHaveBeenCalled()
+    expect(harness.rows[0]?.status).toBe('paid')
+
+    const retried = await postWebhook()
+    expect(retried.status).toBe(200)
+    expect(harness.mark).toHaveBeenCalledTimes(1)
+    expect(ticketMail.confirmEventAdmission).toHaveBeenCalledTimes(2)
+    expect(ticketMail.confirmEventAdmission).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        registrationKind: 'guest_event_registration',
+        registrationId: REGISTRATION_ID,
+        admissionSource: 'paid',
+      })
+    )
     expect(harness.rows[0]?.status).toBe('paid')
   })
 })
