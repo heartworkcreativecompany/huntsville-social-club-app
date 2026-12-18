@@ -10,13 +10,17 @@ import {
   mobileFullButtonClassName,
 } from '@/lib/event-labels'
 import type { AccountIdentityVerificationCard } from '@/lib/account-identity-verification'
+import { STRIPE_IDENTITY_UNAVAILABLE_NOTICE } from '@/lib/stripe/identity-unavailable-notice'
 
 export default function IdentityVerificationCard({
   card,
   lastError = null,
+  stripeIdentityEnabled = false,
 }: {
   card: AccountIdentityVerificationCard
   lastError?: string | null
+  /** Server-read STRIPE_IDENTITY_ENABLED. Off hides the Stripe session button. */
+  stripeIdentityEnabled?: boolean
 }) {
   const router = useRouter()
   const [error, setError] = useState('')
@@ -58,7 +62,11 @@ export default function IdentityVerificationCard({
           {error}
         </p>
       ) : null}
-      {card.action && card.actionLabel ? (
+      {!stripeIdentityEnabled && card.createsSession ? (
+        <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
+          {STRIPE_IDENTITY_UNAVAILABLE_NOTICE}
+        </p>
+      ) : card.action && card.actionLabel ? (
         <button
           type="button"
           className={`${buttonPrimaryClassName} ${mobileFullButtonClassName} mt-4`}

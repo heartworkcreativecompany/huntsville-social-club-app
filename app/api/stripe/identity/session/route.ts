@@ -2,6 +2,10 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { startMemberIdentityVerification } from '@/lib/stripe/identity'
 import { isStripeIdentityConfigured } from '@/lib/stripe/config'
+import {
+  isStripeIdentityEnabled,
+  STRIPE_IDENTITY_UNAVAILABLE_NOTICE,
+} from '@/lib/stripe/identity-availability'
 
 export const runtime = 'nodejs'
 
@@ -10,10 +14,18 @@ export const runtime = 'nodejs'
  * "Identity & location verification" step. Outcomes are applied via webhook
  * (`applyIdentityVerificationSession`).
  *
- * Requires STRIPE_SECRET_KEY and NEXT_PUBLIC_APP_URL (return URL).
- * Supabase Auth email/phone config is unrelated to this route.
+ * Requires STRIPE_IDENTITY_ENABLED=true, STRIPE_SECRET_KEY, and
+ * NEXT_PUBLIC_APP_URL (return URL). Supabase Auth email/phone config is
+ * unrelated to this route.
  */
 export async function POST() {
+  if (!isStripeIdentityEnabled()) {
+    return NextResponse.json(
+      { error: STRIPE_IDENTITY_UNAVAILABLE_NOTICE },
+      { status: 503 }
+    )
+  }
+
   if (!isStripeIdentityConfigured()) {
     return NextResponse.json(
       {

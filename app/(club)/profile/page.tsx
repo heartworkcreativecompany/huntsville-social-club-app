@@ -29,6 +29,7 @@ import EmailMarketingPreferenceCard from '@/components/profile/email-marketing-p
 import { accountMarketingPreferenceView } from '@/lib/email-marketing-preference'
 import IdentityVerificationCard from '@/components/profile/identity-verification-card'
 import { accountIdentityVerificationCard } from '@/lib/account-identity-verification'
+import { isStripeIdentityEnabled } from '@/lib/stripe/identity-availability'
 import ProfilePhoneVerificationCard from '@/components/profile/profile-phone-verification-card'
 import ProfileForm from '@/app/(club)/members/profile-form'
 import ProfileSection from '@/components/profile/profile-section'
@@ -364,6 +365,7 @@ export default async function YourProfilePage() {
             <IdentityVerificationCard
               card={identityCard}
               lastError={profile?.identity_verification_last_error ?? null}
+              stripeIdentityEnabled={isStripeIdentityEnabled()}
             />
           </ProfileSection>
 

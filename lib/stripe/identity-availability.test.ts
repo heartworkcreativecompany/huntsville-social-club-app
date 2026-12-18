@@ -1,0 +1,274 @@
+import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('server-only', () => ({}))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: () => undefined }),
+}))
+
+const state = vi.hoisted(() => ({
+  configured: true,
+  start: vi.fn(),
+  createClient: vi.fn(),
+}))
+
+vi.mock('@/lib/stripe/config', () => ({
+  isStripeIdentityConfigured: () => state.configured,
+}))
+
+vi.mock('@/lib/stripe/identity', () => ({
+  startMemberIdentityVerification: (...args: unknown[]) => state.start(...args),
+}))
+
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: () => state.createClient(),
+}))
+
+import ApplicantVerificationProgress from '@/components/application/applicant-verification-progress'
+import IdentityVerificationCard from '@/components/profile/identity-verification-card'
+import { POST } from '@/app/api/stripe/identity/session/route'
+import { accountIdentityVerificationCard } from '@/lib/account-identity-verification'
+import { emptyApprovalGates } from '@/lib/membership-systems'
+import { isStripeIdentityEnabled } from '@/lib/stripe/identity-availability'
+import { STRIPE_IDENTITY_UNAVAILABLE_NOTICE } from '@/lib/stripe/identity-unavailable-notice'
+
+const ORIGINAL = process.env.STRIPE_IDENTITY_ENABLED
+
+afterEach(() => {
+  state.configured = true
+  state.start.mockReset()
+  state.createClient.mockReset()
+  if (ORIGINAL === undefined) delete process.env.STRIPE_IDENTITY_ENABLED
+  else process.env.STRIPE_IDENTITY_ENABLED = ORIGINAL
+})
+
+function signedInClient() {
+  return {
+    auth: {
+      getUser: async () => ({
+        data: { user: { id: 'user-1', email: 'member@example.com' } },
+      }),
+    },
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({
+            data: {
+              application_status: 'submitted',
+              identity_verification_status: 'not_started',
+              identity_verification_session_id: null,
+            },
+          }),
+        }),
+      }),
+    }),
+  }
+}
+
+function cardHtml(input: {
+  accepted: 'verified' | 'unverified'
+  stripeStatus: string
+  stripeIdentityEnabled?: boolean
+}) {
+  const card = accountIdentityVerificationCard({
+    accepted: input.accepted,
+    stripeStatus: input.stripeStatus,
+  })
+  return renderToStaticMarkup(
+    createElement(IdentityVerificationCard, {
+      card,
+      stripeIdentityEnabled: input.stripeIdentityEnabled,
+    })
+  )
+}
+
+function applicantHtml(input: {
+  identityVerificationStatus: string
+  stripeIdentityEnabled?: boolean
+  inPersonIdentityVerified?: boolean
+  identityVerifiedAt?: string
+}) {
+  return renderToStaticMarkup(
+    createElement(ApplicantVerificationProgress, {
+      gates: emptyApprovalGates(),
+      emailConfirmed: true,
+      identityVerificationStatus: input.identityVerificationStatus,
+      stripeIdentityEnabled: input.stripeIdentityEnabled,
+      inPersonIdentityVerified: input.inPersonIdentityVerified,
+      identityVerifiedAt: input.identityVerifiedAt,
+    })
+  )
+}
+
+describe('STRIPE_IDENTITY_ENABLED', () => {
+  it('is off unless the value is exactly true', () => {
+    delete process.env.STRIPE_IDENTITY_ENABLED
+    expect(isStripeIdentityEnabled()).toBe(false)
+
+    for (const value of ['', 'false', 'FALSE', 'TRUE', '1', ' true ', 'yes']) {
+      process.env.STRIPE_IDENTITY_ENABLED = value
+      expect(isStripeIdentityEnabled()).toBe(false)
+    }
+
+    process.env.STRIPE_IDENTITY_ENABLED = 'true'
+    expect(isStripeIdentityEnabled()).toBe(true)
+  })
+
+  it('does not assign the flag in the example env or Vercel config', () => {
+    const activeExample = readFileSync('.env.example', 'utf8')
+      .split('\n')
+      .filter(
+        (line) =>
+          !line.trim().startsWith('#') && line.includes('STRIPE_IDENTITY_ENABLED')
+      )
+    expect(activeExample).toEqual([])
+    expect(readFileSync('vercel.json', 'utf8')).not.toContain(
+      'STRIPE_IDENTITY_ENABLED'
+    )
+  })
+})
+
+describe('identity surfaces when Stripe Identity is off', () => {
+  it('replaces the profile Verify my identity button with the in-person notice', () => {
+    const html = cardHtml({ accepted: 'unverified', stripeStatus: 'not_started' })
+    expect(html).toContain(STRIPE_IDENTITY_UNAVAILABLE_NOTICE)
+    expect(html).not.toContain('Verify my identity')
+    expect(html).not.toContain('data-creates-session="true"')
+  })
+
+  it('hides retry on the profile card and keeps an already verified member unchanged', () => {
+    const retry = cardHtml({
+      accepted: 'unverified',
+      stripeStatus: 'requires_input',
+    })
+    expect(retry).toContain(STRIPE_IDENTITY_UNAVAILABLE_NOTICE)
+    expect(retry).not.toContain('>Retry verification<')
+    expect(retry).toContain('Retry verification to continue.')
+
+    const verified = cardHtml({ accepted: 'verified', stripeStatus: 'verified' })
+    expect(verified).toContain('Identity verified')
+    expect(verified).not.toContain(STRIPE_IDENTITY_UNAVAILABLE_NOTICE)
+    expect(verified).not.toContain('Verify my identity')
+  })
+
+  it('replaces applicant session buttons with the notice and leaves phone verification', () => {
+    const start = applicantHtml({ identityVerificationStatus: 'not_started' })
+    expect(start).toContain(STRIPE_IDENTITY_UNAVAILABLE_NOTICE)
+    expect(start).not.toContain('>Start verification<')
+    expect(start).toContain('>Refresh status<')
+    expect(start).toContain('>Start phone verification<')
+
+    const retry = applicantHtml({ identityVerificationStatus: 'requires_input' })
+    expect(retry).toContain(STRIPE_IDENTITY_UNAVAILABLE_NOTICE)
+    expect(retry).not.toContain('>Retry verification<')
+
+    const pending = applicantHtml({ identityVerificationStatus: 'processing' })
+    expect(pending).toContain(STRIPE_IDENTITY_UNAVAILABLE_NOTICE)
+    expect(pending).not.toContain('>Continue verification<')
+    expect(pending).toContain('>Refresh status<')
+  })
+
+  it('keeps an in-person verified applicant on the verified state', () => {
+    const html = applicantHtml({
+      identityVerificationStatus: 'not_started',
+      inPersonIdentityVerified: true,
+      identityVerifiedAt: '2026-10-28T15:00:00.000Z',
+    })
+    expect(html).toContain('Verified')
+    expect(html).not.toContain(STRIPE_IDENTITY_UNAVAILABLE_NOTICE)
+    expect(html).not.toContain('>Start verification<')
+  })
+
+  it('returns 503 from the session route without creating a Stripe session', async () => {
+    delete process.env.STRIPE_IDENTITY_ENABLED
+    state.createClient.mockRejectedValue(new Error('should not load the member'))
+    state.start.mockRejectedValue(new Error('should not create a session'))
+
+    const response = await POST()
+    expect(response.status).toBe(503)
+    await expect(response.json()).resolves.toEqual({
+      error: STRIPE_IDENTITY_UNAVAILABLE_NOTICE,
+    })
+    expect(state.createClient).not.toHaveBeenCalled()
+    expect(state.start).not.toHaveBeenCalled()
+  })
+})
+
+describe('identity surfaces when Stripe Identity is on', () => {
+  it('keeps the profile and applicant session buttons', () => {
+    process.env.STRIPE_IDENTITY_ENABLED = 'true'
+    const profile = cardHtml({
+      accepted: 'unverified',
+      stripeStatus: 'not_started',
+      stripeIdentityEnabled: true,
+    })
+    expect(profile).toContain('Verify my identity')
+    expect(profile).toContain('data-creates-session="true"')
+    expect(profile).not.toContain(STRIPE_IDENTITY_UNAVAILABLE_NOTICE)
+
+    const applicant = applicantHtml({
+      identityVerificationStatus: 'not_started',
+      stripeIdentityEnabled: true,
+    })
+    expect(applicant).toContain('>Start verification<')
+    expect(applicant).toContain('>Refresh status<')
+    expect(applicant).not.toContain(STRIPE_IDENTITY_UNAVAILABLE_NOTICE)
+  })
+
+  it('creates a session from the route and still reports missing Stripe config', async () => {
+    process.env.STRIPE_IDENTITY_ENABLED = 'true'
+    state.createClient.mockResolvedValue(signedInClient())
+    state.start.mockResolvedValue({
+      ok: true,
+      sessionId: 'vs_123',
+      url: 'https://verify.stripe.com/start/vs_123',
+      status: 'requires_input',
+    })
+
+    const started = await POST()
+    expect(started.status).toBe(200)
+    await expect(started.json()).resolves.toMatchObject({
+      sessionId: 'vs_123',
+      url: 'https://verify.stripe.com/start/vs_123',
+    })
+    expect(state.start).toHaveBeenCalledOnce()
+
+    state.start.mockClear()
+    state.configured = false
+    const unconfigured = await POST()
+    expect(unconfigured.status).toBe(503)
+    await expect(unconfigured.json()).resolves.toEqual({
+      error:
+        'Identity verification is not configured. Set STRIPE_SECRET_KEY and NEXT_PUBLIC_APP_URL.',
+    })
+    expect(state.start).not.toHaveBeenCalled()
+  })
+
+  it('wires the flag from the server pages and leaves in-person admin and messaging alone', () => {
+    const profile = readFileSync('app/(club)/profile/page.tsx', 'utf8')
+    const status = readFileSync('app/(club)/application/status/page.tsx', 'utf8')
+    const panel = readFileSync(
+      'components/application/application-status-panel.tsx',
+      'utf8'
+    )
+    const route = readFileSync('app/api/stripe/identity/session/route.ts', 'utf8')
+    const admin = readFileSync(
+      'components/admin/admin-in-person-identity-verification.tsx',
+      'utf8'
+    )
+    const messaging = readFileSync('lib/require-messaging.ts', 'utf8')
+
+    expect(profile).toContain('stripeIdentityEnabled={isStripeIdentityEnabled()}')
+    expect(status).toContain('stripeIdentityEnabled={isStripeIdentityEnabled()}')
+    expect(panel).toContain('stripeIdentityEnabled={stripeIdentityEnabled}')
+    expect(route.indexOf('if (!isStripeIdentityEnabled())')).toBeLessThan(
+      route.indexOf('startMemberIdentityVerification(')
+    )
+    expect(admin).toContain('approveInPersonIdentityVerification')
+    expect(admin).not.toContain('isStripeIdentityEnabled')
+    expect(messaging).toContain('IDENTITY_REQUIRED_BEFORE_MESSAGING')
+    expect(messaging).not.toContain('STRIPE_IDENTITY_ENABLED')
+  })
+})

@@ -57,6 +57,7 @@ export default function ApplicationStatusPanel({
   inPersonIdentityVerified = false,
   showSubmitBanner = false,
   showIdentityReturnNotice = false,
+  stripeIdentityEnabled = false,
 }: {
   status: ApplicationStatus
   submittedAt?: string | null
@@ -73,6 +74,7 @@ export default function ApplicationStatusPanel({
   inPersonIdentityVerified?: boolean
   showSubmitBanner?: boolean
   showIdentityReturnNotice?: boolean
+  stripeIdentityEnabled?: boolean
 }) {
   const next = nextActionForApplicant(status)
   const currentIdx = stepIndex(status)
@@ -166,6 +168,7 @@ export default function ApplicationStatusPanel({
           authPhoneE164={authPhoneE164}
           inPersonIdentityVerified={inPersonIdentityVerified}
           showIdentityReturnNotice={showIdentityReturnNotice}
+          stripeIdentityEnabled={stripeIdentityEnabled}
         />
       ) : null}
 

@@ -7,6 +7,7 @@ import { loadActiveInPersonIdentity } from '@/lib/identity-verification-admin'
 import { loadProfileForUser } from '@/lib/load-profile'
 import { parseApprovalGates } from '@/lib/membership-systems'
 import { reconcileIdentityVerification } from '@/lib/stripe/identity'
+import { isStripeIdentityEnabled } from '@/lib/stripe/identity-availability'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { getViewer } from '@/lib/viewer'
@@ -100,6 +101,7 @@ export default async function ApplicationStatusPage({
         inPersonIdentityVerified={Boolean(inPersonIdentity)}
         showSubmitBanner={showSubmitBanner}
         showIdentityReturnNotice={showIdentityReturnNotice}
+        stripeIdentityEnabled={isStripeIdentityEnabled()}
       />
     </>
   )

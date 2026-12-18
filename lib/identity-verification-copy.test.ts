@@ -43,6 +43,7 @@ describe('identity verification guidance', () => {
       gates: emptyApprovalGates(),
       emailConfirmed: true,
       identityVerificationStatus: 'not_started',
+      stripeIdentityEnabled: true,
     })
   )
   const startAt = html.indexOf('Start verification')
