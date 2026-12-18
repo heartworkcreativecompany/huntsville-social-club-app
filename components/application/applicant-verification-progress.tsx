@@ -20,6 +20,7 @@ import {
   IdentityVerificationIntro,
   IdentityVerificationPrepare,
 } from '@/components/application/identity-verification-guidance'
+import { STRIPE_IDENTITY_UNAVAILABLE_NOTICE } from '@/lib/stripe/identity-unavailable-notice'
 
 function identityCtaLabel(cta: 'start' | 'continue' | 'retry'): string {
   switch (cta) {
@@ -48,6 +49,7 @@ export default function ApplicantVerificationProgress({
   authPhoneE164,
   inPersonIdentityVerified = false,
   showIdentityReturnNotice = false,
+  stripeIdentityEnabled = false,
 }: {
   gates: ApprovalGates
   email?: string | null
@@ -59,6 +61,8 @@ export default function ApplicantVerificationProgress({
   authPhoneE164?: string | null
   inPersonIdentityVerified?: boolean
   showIdentityReturnNotice?: boolean
+  /** Server-read STRIPE_IDENTITY_ENABLED. Off hides the Stripe session button. */
+  stripeIdentityEnabled?: boolean
 }) {
   const router = useRouter()
   const [phoneOpen, setPhoneOpen] = useState(false)
@@ -225,17 +229,24 @@ export default function ApplicantVerificationProgress({
                   {identityError ? (
                     <p className="min-w-0 text-sm break-words text-danger">{identityError}</p>
                   ) : null}
+                  {stripeIdentityEnabled ? null : (
+                    <p className="text-sm leading-relaxed text-muted-foreground">
+                      {STRIPE_IDENTITY_UNAVAILABLE_NOTICE}
+                    </p>
+                  )}
                   <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                    <button
-                      type="button"
-                      className={`${buttonPrimaryClassName} ${mobileFullButtonClassName}`}
-                      disabled={isPending}
-                      onClick={startIdentity}
-                    >
-                      {isPending
-                        ? 'Starting…'
-                        : identityCtaLabel(identityRow.cta)}
-                    </button>
+                    {stripeIdentityEnabled ? (
+                      <button
+                        type="button"
+                        className={`${buttonPrimaryClassName} ${mobileFullButtonClassName}`}
+                        disabled={isPending}
+                        onClick={startIdentity}
+                      >
+                        {isPending
+                          ? 'Starting…'
+                          : identityCtaLabel(identityRow.cta)}
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className={`${buttonSecondaryClassName} ${mobileFullButtonClassName}`}

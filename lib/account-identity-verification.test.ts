@@ -39,7 +39,10 @@ describe('account identity verification card', () => {
       stripeStatus: 'not_started',
     })
     const html = renderToStaticMarkup(
-      createElement(IdentityVerificationCard, { card })
+      createElement(IdentityVerificationCard, {
+        card,
+        stripeIdentityEnabled: true,
+      })
     )
 
     expect(accepted).toBe('unverified')
@@ -117,6 +120,7 @@ describe('account identity verification card', () => {
       createElement(IdentityVerificationCard, {
         card: retry,
         lastError: 'The document was unreadable.',
+        stripeIdentityEnabled: true,
       })
     )
     expect(retry).toMatchObject({
@@ -134,7 +138,10 @@ describe('account identity verification card', () => {
     expect(retryHtml).not.toMatch(/approval was lost|not approved|reapply/i)
     expect(retryHtml).toContain('data-creates-session="true"')
     const canceledHtml = renderToStaticMarkup(
-      createElement(IdentityVerificationCard, { card: canceled })
+      createElement(IdentityVerificationCard, {
+        card: canceled,
+        stripeIdentityEnabled: true,
+      })
     )
     expect(canceled.action).toBe('start')
     expect(canceled.createsSession).toBe(true)
