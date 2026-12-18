@@ -7,8 +7,10 @@ export const IDENTITY_RETURN_CONFIRMING_NOTICE =
 export function showIdentityReturnConfirmingNotice(input: {
   identity: string | undefined
   status: string | null | undefined
+  accepted?: 'verified' | 'unverified' | 'unavailable' | null
 }): boolean {
   if (input.identity !== 'return' && input.identity !== 'returned') return false
+  if (input.accepted === 'verified') return false
   return input.status === 'pending' || input.status === 'processing'
 }
 

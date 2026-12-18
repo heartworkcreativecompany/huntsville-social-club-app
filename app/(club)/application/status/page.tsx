@@ -70,6 +70,7 @@ export default async function ApplicationStatusPage({
   const showIdentityReturnNotice = showIdentityReturnConfirmingNotice({
     identity: params.identity,
     status: profile?.identity_verification_status,
+    accepted: inPersonIdentity ? 'verified' : 'unverified',
   })
 
   return (

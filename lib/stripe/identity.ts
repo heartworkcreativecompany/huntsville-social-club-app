@@ -89,11 +89,12 @@ const IDENTITY_RECONCILE_STATUSES = new Set([
 const IDENTITY_WRITE_ATTEMPTS = 3
 
 const IDENTITY_PROFILE_SNAPSHOT_SELECT =
-  'identity_verification_status, identity_verification_session_id, approval_gates, verification_state'
+  'identity_verification_status, identity_verification_session_id, identity_verification_provider, approval_gates, verification_state'
 
 type IdentityProfileSnapshot = {
   identity_verification_status: string
   identity_verification_session_id: string | null
+  identity_verification_provider: string | null
   approval_gates: unknown
   verification_state: unknown
 }
@@ -440,16 +441,28 @@ export async function markIdentitySessionPending(
     )
     verification_state.id_verified = 'pending_review'
 
-    const matched = await compareAndSwapIdentityProfile(supabase, userId, profile, {
-      identity_verification_status: 'pending',
+    const sessionChanged = !sameSessionId(
+      profile.identity_verification_session_id,
+      sessionId
+    )
+    const providerChanged = provider != null && profile.identity_verification_provider !== provider
+    const replacesSession = sessionChanged || providerChanged
+    const patch: Database['public']['Tables']['profiles']['Update'] = {
       identity_verification_session_id: sessionId,
-      identity_verification_last_error: null,
-      identity_verification_event_at: null,
       approval_gates: gates,
       verification_state,
       updated_at: new Date().toISOString(),
       ...(provider ? { identity_verification_provider: provider } : {}),
-    })
+    }
+    if (replacesSession) {
+      patch.identity_verification_status = 'pending'
+      patch.identity_verification_last_error = null
+      patch.identity_verification_event_at = null
+    } else if (profile.identity_verification_status !== 'pending') {
+      patch.identity_verification_status = 'pending'
+    }
+
+    const matched = await compareAndSwapIdentityProfile(supabase, userId, profile, patch)
     if (matched) return { ok: true }
   }
 

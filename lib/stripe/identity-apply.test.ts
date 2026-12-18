@@ -424,6 +424,35 @@ describe('startMemberIdentityVerification', () => {
     expect(db.profile.identity_verification_event_at).toBeNull()
     expect(db.updates[0]).toMatchObject({ identity_verification_event_at: null })
   })
+
+  it('keeps the event time when the same Didit session id is registered again', async () => {
+    const db = profileDb({
+      id: USER_ID,
+      identity_verification_status: 'pending',
+      identity_verification_session_id: 'didit-session',
+      identity_verification_provider: 'didit',
+      identity_verification_event_at: '2026-12-18T12:00:00.000Z',
+      identity_verification_last_error: 'keep me',
+      approval_gates: { identity_verified: 'pending_review' },
+      verification_state: { id_verified: 'pending_review' },
+    })
+
+    const result = await markIdentitySessionPending(
+      db.supabase,
+      USER_ID,
+      'didit-session',
+      'didit-session',
+      'didit'
+    )
+
+    expect(result).toEqual({ ok: true })
+    expect(db.profile.identity_verification_session_id).toBe('didit-session')
+    expect(db.profile.identity_verification_status).toBe('pending')
+    expect(db.profile.identity_verification_event_at).toBe('2026-12-18T12:00:00.000Z')
+    expect(db.profile.identity_verification_last_error).toBe('keep me')
+    expect(db.updates[0]).not.toHaveProperty('identity_verification_event_at')
+    expect(db.updates[0]).not.toHaveProperty('identity_verification_last_error')
+  })
 })
 
 describe('concurrent identity writes', () => {

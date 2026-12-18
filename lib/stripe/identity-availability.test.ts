@@ -284,8 +284,10 @@ describe('identity surfaces when Stripe Identity is on', () => {
 
     expect(profile).toContain('onlineIdentityProvider={onlineIdentityProvider()}')
     expect(profile).toContain('showIdentityReturnConfirmingNotice')
+    expect(profile).toContain('accepted: identityStatus')
     expect(status).toContain("params.identity === 'return'")
     expect(status).toContain('showIdentityReturnConfirmingNotice')
+    expect(status).toContain("accepted: inPersonIdentity ? 'verified' : 'unverified'")
     expect(status).toContain('onlineIdentityProvider={onlineIdentityProvider()}')
     expect(panel).toContain('onlineIdentityProvider={onlineIdentityProvider}')
     expect(route.indexOf('if (!isStripeIdentityEnabled())')).toBeLessThan(
@@ -336,15 +338,63 @@ describe('identity surfaces when Stripe Identity is on', () => {
 
     for (const identity of ['return', 'returned'] as const) {
       expect(
-        showIdentityReturnConfirmingNotice({ identity, status: 'pending' })
+        showIdentityReturnConfirmingNotice({
+          identity,
+          status: 'pending',
+          accepted: 'unverified',
+        })
       ).toBe(true)
       expect(
-        showIdentityReturnConfirmingNotice({ identity, status: 'processing' })
+        showIdentityReturnConfirmingNotice({
+          identity,
+          status: 'processing',
+          accepted: 'unverified',
+        })
       ).toBe(true)
+      expect(
+        showIdentityReturnConfirmingNotice({
+          identity,
+          status: 'pending',
+          accepted: 'verified',
+        })
+      ).toBe(false)
+      expect(
+        showIdentityReturnConfirmingNotice({
+          identity,
+          status: 'processing',
+          accepted: 'verified',
+        })
+      ).toBe(false)
       for (const status of ['verified', 'requires_input', 'canceled', 'not_started'] as const) {
         expect(showIdentityReturnConfirmingNotice({ identity, status })).toBe(false)
       }
     }
+
+    const profileNotice = cardHtml({
+      accepted: 'verified',
+      stripeStatus: 'pending',
+      onlineIdentityProvider: 'didit',
+      showIdentityReturnNotice: showIdentityReturnConfirmingNotice({
+        identity: 'returned',
+        status: 'pending',
+        accepted: 'verified',
+      }),
+    })
+    expect(profileNotice).not.toContain('Thanks.')
+    expect(profileNotice).toContain('Identity verified')
+
+    const applicantNotice = applicantHtml({
+      identityVerificationStatus: 'pending',
+      inPersonIdentityVerified: true,
+      onlineIdentityProvider: 'didit',
+      showIdentityReturnNotice: showIdentityReturnConfirmingNotice({
+        identity: 'return',
+        status: 'pending',
+        accepted: 'verified',
+      }),
+    })
+    expect(applicantNotice).not.toContain('Thanks.')
+    expect(applicantNotice).toContain('Verified')
 
     const finals = [
       { status: 'verified', accepted: 'verified' as const, profileLabel: 'Identity verified', applicantLabel: 'Verified' },

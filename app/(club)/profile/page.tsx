@@ -209,6 +209,7 @@ export default async function YourProfilePage({ searchParams }: ProfilePageProps
   const showIdentityReturnNotice = showIdentityReturnConfirmingNotice({
     identity: params.identity,
     status: profile?.identity_verification_status,
+    accepted: identityStatus,
   })
   const hasRevisionHistory =
     parseProfileRevisionHistory(profile?.profile_revision_history).length > 0
