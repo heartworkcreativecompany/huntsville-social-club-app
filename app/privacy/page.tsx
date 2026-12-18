@@ -5,6 +5,9 @@ import {
   DIDIT_URL,
   PRIVACY_IDENTITY_HEADING,
   PRIVACY_IDENTITY_PARAGRAPHS,
+  STRIPE_IDENTITY_URL,
+  STRIPE_PRIVACY_EMAIL,
+  STRIPE_PRIVACY_URL,
 } from '@/lib/identity-verification-copy'
 import { SUPPORT_EMAIL } from '@/lib/site'
 import {
@@ -104,6 +107,28 @@ export default function PrivacyPage() {
         .
       </p>
       <p>
+        Members who verified online before December 18, 2026 were verified
+        through{' '}
+        <a
+          href={STRIPE_IDENTITY_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="text-accent underline"
+        >
+          Stripe Identity
+        </a>
+        , and Stripe may still hold that verification data. Review{' '}
+        <a
+          href={STRIPE_PRIVACY_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="text-accent underline"
+        >
+          Stripe’s Privacy Policy
+        </a>
+        .
+      </p>
+      <p>
         You may submit a privacy or deletion request by emailing{' '}
         <a href={`mailto:${SUPPORT_EMAIL}`} className="text-accent underline">
           {SUPPORT_EMAIL}
@@ -112,7 +137,14 @@ export default function PrivacyPage() {
         <Link href="/data-deletion" className="text-accent underline">
           Data Deletion Instructions
         </Link>
-        .
+        . You may also contact Stripe at{' '}
+        <a
+          href={`mailto:${STRIPE_PRIVACY_EMAIL}`}
+          className="text-accent underline"
+        >
+          {STRIPE_PRIVACY_EMAIL}
+        </a>{' '}
+        regarding information Stripe holds and applicable consent choices.
       </p>
 
       <h2 className="text-display text-lg font-semibold">

@@ -114,9 +114,13 @@ describe('identity verification guidance', () => {
     }
     expect(policy).toContain(`href="${DIDIT_URL}"`)
     expect(policy).toContain(`href="${DIDIT_PRIVACY_URL}"`)
-    expect(policy).toContain('Identity checks are handled by our verification partner, Didit')
+    expect(policy).toContain(
+      'New online identity checks are handled by our verification partner, Didit'
+    )
+    expect(policy).toContain('Stripe Identity')
+    expect(policy).toContain('href="https://stripe.com/identity"')
+    expect(policy).toContain('privacy@stripe.com')
     expect(policy).toContain('Last updated: December 18, 2026')
-    expect(policy).not.toContain('Stripe Identity')
     expect(policy).toContain('href="/data-deletion"')
     expect(policy).toContain(SUPPORT_EMAIL)
     expect(policy).not.toMatch(/address check|phone check|email check|id number check/i)

@@ -223,15 +223,22 @@ describe('public dating policy pages', () => {
     expect(main).toContain('for billing help')
   })
 
-  it('says identity checks are handled by Didit', () => {
+  it('names Didit for new checks and Stripe Identity for earlier online checks', () => {
     const privacy = renderToStaticMarkup(createElement(PrivacyPage))
     const main = pageMain(privacy)
     expect(main).toContain(
-      'Identity checks are handled by our verification partner, Didit'
+      'New online identity checks are handled by our verification partner, Didit'
     )
-    expect(main).toContain('Last updated: December 18, 2026')
+    expect(main).toContain('Stripe Identity')
+    expect(main).toContain(
+      'Members who verified online before December 18, 2026 were verified through'
+    )
     expect(main).toContain('href="https://didit.me"')
-    expect(main).not.toContain('Stripe Identity')
+    expect(main).toContain('href="https://didit.me/privacy-policy"')
+    expect(main).toContain('href="https://stripe.com/identity"')
+    expect(main).toContain('href="https://stripe.com/privacy"')
+    expect(main).toContain('privacy@stripe.com')
+    expect(main).toContain('Last updated: December 18, 2026')
   })
 
   it('does not leave a sponsorship placeholder on the refund policy', () => {

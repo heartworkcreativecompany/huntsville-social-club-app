@@ -16,6 +16,9 @@ export const STRIPE_IDENTITY_ENABLED_CHECKS = {
 
 export const DIDIT_URL = 'https://didit.me'
 export const DIDIT_PRIVACY_URL = 'https://didit.me/privacy-policy'
+export const STRIPE_IDENTITY_URL = 'https://stripe.com/identity'
+export const STRIPE_PRIVACY_URL = 'https://stripe.com/privacy'
+export const STRIPE_PRIVACY_EMAIL = 'privacy@stripe.com'
 
 export const IDENTITY_VERIFICATION_HEADING =
   'Identity verification, privacy, and safety'
@@ -137,7 +140,7 @@ export const IDENTITY_FAQ_DELETION_SUBJECT = 'Data Deletion Request'
 export const PRIVACY_IDENTITY_HEADING = 'Identity Verification'
 
 export const PRIVACY_IDENTITY_PARAGRAPHS = [
-  'Identity checks are handled by our verification partner, Didit. Huntsville Social Club uses those results to help verify the identity of applicants and support fraud prevention, community safety, and application review.',
+  'New online identity checks are handled by our verification partner, Didit. Huntsville Social Club uses those results to help verify the identity of applicants and support fraud prevention, community safety, and application review.',
   'Didit may collect and process information such as your name, date of birth, government-issued identification information, identity-document images, selfie images, and device information used in connection with verification.',
   'Didit may perform document-authenticity and selfie-to-ID matching checks. Where biometric information is collected, consent is requested before it is collected and used.',
   'Huntsville Social Club receives and uses verification results and limited verification information as needed to review an application, help prevent fraud, protect community safety, and administer our services. We do not display verification documents or sensitive verification details on member profiles, and we do not use verification data for marketing.',
