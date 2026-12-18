@@ -1,11 +1,10 @@
 import Link from 'next/link'
 import LegalPageShell from '@/components/legal/legal-page-shell'
 import {
+  DIDIT_PRIVACY_URL,
+  DIDIT_URL,
   PRIVACY_IDENTITY_HEADING,
   PRIVACY_IDENTITY_PARAGRAPHS,
-  STRIPE_IDENTITY_URL,
-  STRIPE_PRIVACY_EMAIL,
-  STRIPE_PRIVACY_URL,
 } from '@/lib/identity-verification-copy'
 import { SUPPORT_EMAIL } from '@/lib/site'
 import {
@@ -14,9 +13,10 @@ import {
 } from '@/lib/email-consent'
 import {
   PRIVACY_MOBILE_SECTION_TITLE,
-  PRIVACY_POLICY_LAST_UPDATED,
   privacyMobileSectionParagraphs,
 } from '@/lib/privacy-mobile-copy'
+
+const PRIVACY_PAGE_LAST_UPDATED = 'December 18, 2026'
 
 export default function PrivacyPage() {
   return (
@@ -85,21 +85,21 @@ export default function PrivacyPage() {
       <p>
         For more information, review{' '}
         <a
-          href={STRIPE_IDENTITY_URL}
+          href={DIDIT_URL}
           target="_blank"
           rel="noreferrer"
           className="text-accent underline"
         >
-          Stripe Identity
+          Didit
         </a>{' '}
         and{' '}
         <a
-          href={STRIPE_PRIVACY_URL}
+          href={DIDIT_PRIVACY_URL}
           target="_blank"
           rel="noreferrer"
           className="text-accent underline"
         >
-          Stripe’s Privacy Policy
+          Didit’s Privacy Policy
         </a>
         .
       </p>
@@ -112,14 +112,7 @@ export default function PrivacyPage() {
         <Link href="/data-deletion" className="text-accent underline">
           Data Deletion Instructions
         </Link>
-        . You may also contact Stripe at{' '}
-        <a
-          href={`mailto:${STRIPE_PRIVACY_EMAIL}`}
-          className="text-accent underline"
-        >
-          {STRIPE_PRIVACY_EMAIL}
-        </a>{' '}
-        regarding information Stripe holds and applicable consent choices.
+        .
       </p>
 
       <h2 className="text-display text-lg font-semibold">
@@ -133,7 +126,7 @@ export default function PrivacyPage() {
       </p>
 
       <p className="text-xs">
-        Last updated: {PRIVACY_POLICY_LAST_UPDATED}. Public policy URL:{' '}
+        Last updated: {PRIVACY_PAGE_LAST_UPDATED}. Public policy URL:{' '}
         <Link href="/privacy" className="text-accent underline">
           /privacy
         </Link>

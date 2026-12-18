@@ -64,7 +64,7 @@ export default async function AdminApplicationDetailPage({ params }: PageProps) 
   const { data: applicant, error } = await supabase
     .from('profiles')
     .select(
-      'id, email, full_name, role, application_status, membership_intent, location_area, application_draft, application_submitted_at, application_reviewed_at, verified_at, admin_review_notes, created_at, approval_gates, locality_confirmation, membership_billing, identity_verification_status, identity_verification_session_id, identity_verified_at, identity_verification_last_error'
+      'id, email, full_name, role, application_status, membership_intent, location_area, application_draft, application_submitted_at, application_reviewed_at, verified_at, admin_review_notes, created_at, approval_gates, locality_confirmation, membership_billing, identity_verification_status, identity_verification_session_id, identity_verification_provider, identity_verified_at, identity_verification_last_error'
     )
     .eq('id', id)
     .single()
@@ -350,7 +350,7 @@ export default async function AdminApplicationDetailPage({ params }: PageProps) 
             </p>
             <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
               <div>
-                <dt className="text-muted-foreground">Stripe Identity status</dt>
+                <dt className="text-muted-foreground">Identity status</dt>
                 <dd className="font-medium text-foreground">
                   {identityVerificationDisplayLabel(
                     applicant.identity_verification_status
@@ -361,6 +361,13 @@ export default async function AdminApplicationDetailPage({ params }: PageProps) 
                 <dt className="text-muted-foreground">Identity session ID</dt>
                 <dd className="font-medium break-all text-foreground">
                   {applicant.identity_verification_session_id ?? '—'}
+                  <span className="ml-2 font-normal text-muted-foreground">
+                    {applicant.identity_verification_provider === 'didit'
+                      ? 'Didit'
+                      : applicant.identity_verification_provider === 'stripe'
+                        ? 'Stripe'
+                        : 'No provider'}
+                  </span>
                 </dd>
               </div>
               <div>
@@ -379,9 +386,9 @@ export default async function AdminApplicationDetailPage({ params }: PageProps) 
               </div>
             </dl>
             <p className="mt-3 text-xs text-muted-foreground">
-              Stripe Identity updates this Stripe status automatically. An
-              in-person check is recorded separately and is not written as a
-              Stripe success. Document images are not stored or shown here.
+              The verification partner updates this status automatically. An
+              in-person check is recorded separately and is not written as an
+              online success. Document images are not stored or shown here.
               Membership approval remains a separate manual action below.
             </p>
             <RefreshIdentityStatusButton applicantId={applicant.id} />

@@ -433,7 +433,7 @@ export const APPROVAL_GATE_DEFS: ApprovalGateDef[] = [
     key: 'identity_verified',
     label: 'Identity verification',
     description:
-      'Optional for membership approval. Stripe Identity or an admin in-person check. Either one is accepted. Document images are not stored here.',
+      'Optional for membership approval. Online identity verification or an admin in-person check. Either one is accepted. Document images are not stored here.',
     requiredForApproval: false,
     implemented: true,
     completedBy: 'member',
@@ -459,7 +459,7 @@ export const APPROVAL_GATE_DEFS: ApprovalGateDef[] = [
     key: 'locality_confirmed',
     label: 'Locality confirmation (admin)',
     description:
-      'Admin-only staff review of city/ZIP and local connection signals. Not shown to applicants — members complete identity & location via Stripe Identity.',
+      'Admin-only staff review of city/ZIP and local connection signals. Not shown to applicants. Members complete identity verification online or in person.',
     requiredForApproval: true,
     implemented: true,
     completedBy: 'admin',

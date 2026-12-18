@@ -1,23 +1,23 @@
 import Link from 'next/link'
 import {
+  DIDIT_PRIVACY_URL,
+  DIDIT_URL,
   IDENTITY_BEFORE_YOU_START_HEADING,
   IDENTITY_BEFORE_YOU_START_ITEMS,
   IDENTITY_FAQ_ALTERNATIVE_REST,
   IDENTITY_FAQ_DELETION_SUBJECT,
-  IDENTITY_VERIFICATION_ACCESS,
   IDENTITY_VERIFICATION_CONCERN_AFTER,
   IDENTITY_VERIFICATION_CONCERN_BEFORE,
-  IDENTITY_VERIFICATION_FAQS,
   IDENTITY_VERIFICATION_HEADING,
   IDENTITY_VERIFICATION_INTRO,
   IDENTITY_VERIFICATION_PURPOSE,
   IDENTITY_VERIFICATION_RETENTION,
   IDENTITY_VERIFICATION_RETENTION_AFTER,
   IDENTITY_VERIFICATION_SAFETY,
-  STRIPE_IDENTITY_URL,
-  STRIPE_PRIVACY_EMAIL,
-  STRIPE_PRIVACY_URL,
+  identityVerificationAccess,
+  identityVerificationFaqs,
 } from '@/lib/identity-verification-copy'
+import type { OnlineIdentityProvider } from '@/lib/identity/unavailable-notice'
 import { SUPPORT_EMAIL } from '@/lib/site'
 
 const textLinkClassName = 'text-accent underline'
@@ -30,23 +30,23 @@ function SupportEmailLink() {
   )
 }
 
-function StripeIdentityLink() {
+function DiditLink() {
   return (
     <a
-      href={STRIPE_IDENTITY_URL}
+      href={DIDIT_URL}
       target="_blank"
       rel="noreferrer"
       className={textLinkClassName}
     >
-      Stripe Identity
+      Didit
     </a>
   )
 }
 
-function StripePrivacyLink({ children }: { children: string }) {
+function DiditPrivacyLink({ children }: { children: string }) {
   return (
     <a
-      href={STRIPE_PRIVACY_URL}
+      href={DIDIT_PRIVACY_URL}
       target="_blank"
       rel="noreferrer"
       className={textLinkClassName}
@@ -56,8 +56,15 @@ function StripePrivacyLink({ children }: { children: string }) {
   )
 }
 
-export function IdentityVerificationIntro() {
-  const access = IDENTITY_VERIFICATION_ACCESS.split('Stripe Identity')
+export function IdentityVerificationIntro({
+  provider = null,
+}: {
+  provider?: OnlineIdentityProvider | null
+}) {
+  const access = identityVerificationAccess(provider)
+  const diditAt = access.indexOf('Didit')
+  const accessBefore = diditAt >= 0 ? access.slice(0, diditAt) : access
+  const accessAfter = diditAt >= 0 ? access.slice(diditAt + 'Didit'.length) : ''
 
   return (
     <div className="grid gap-3 text-sm leading-relaxed text-muted-foreground">
@@ -67,9 +74,9 @@ export function IdentityVerificationIntro() {
       <p>{IDENTITY_VERIFICATION_INTRO}</p>
       <p>{IDENTITY_VERIFICATION_PURPOSE}</p>
       <p>
-        {access[0]}
-        <StripeIdentityLink />
-        {access[1]}
+        {accessBefore}
+        {diditAt >= 0 ? <DiditLink /> : null}
+        {accessAfter}
       </p>
       <p>{IDENTITY_VERIFICATION_SAFETY}</p>
       <p>
@@ -110,10 +117,15 @@ export function IdentityVerificationPrepare() {
   )
 }
 
-export function IdentityVerificationFaq() {
+export function IdentityVerificationFaq({
+  provider = null,
+}: {
+  provider?: OnlineIdentityProvider | null
+}) {
+  const faqs = identityVerificationFaqs(provider)
   return (
     <div className="grid gap-2">
-      {IDENTITY_VERIFICATION_FAQS.map((item) => (
+      {faqs.map((item) => (
         <details
           key={item.question}
           className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-muted-foreground"
@@ -121,20 +133,26 @@ export function IdentityVerificationFaq() {
           <summary className="cursor-pointer font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50">
             {item.question}
           </summary>
-          <div className="mt-2 leading-relaxed">{faqAnswer(item.question, item.answer)}</div>
+          <div className="mt-2 leading-relaxed">
+            {faqAnswer(item.question, item.answer, provider)}
+          </div>
         </details>
       ))}
     </div>
   )
 }
 
-function faqAnswer(question: string, answer: string) {
+function faqAnswer(question: string, answer: string, provider: OnlineIdentityProvider | null) {
   if (question === 'Who has access to my verification data?') {
     const [before, after] = answer.split('Privacy Policy')
     return (
       <p>
         {before}
-        <StripePrivacyLink>Privacy Policy</StripePrivacyLink>
+        {provider === 'didit' ? (
+          <DiditPrivacyLink>Privacy Policy</DiditPrivacyLink>
+        ) : (
+          'Privacy Policy'
+        )}
         {after}
       </p>
     )
@@ -167,16 +185,14 @@ function faqAnswer(question: string, answer: string) {
           </Link>
           .
         </p>
-        <p className="mt-2">
-          Because Stripe Identity processes verification information, you may
-          also contact Stripe at{' '}
-          <a href={`mailto:${STRIPE_PRIVACY_EMAIL}`} className={textLinkClassName}>
-            {STRIPE_PRIVACY_EMAIL}
-          </a>{' '}
-          regarding data held by Stripe or to withdraw applicable consent.
-          Stripe’s handling of verification data is governed by its{' '}
-          <StripePrivacyLink>Privacy Policy</StripePrivacyLink>.
-        </p>
+        {provider === 'didit' ? (
+          <p className="mt-2">
+            Because our verification partner, Didit, processes verification
+            information, you may also review Didit’s{' '}
+            <DiditPrivacyLink>Privacy Policy</DiditPrivacyLink> regarding data
+            held by Didit.
+          </p>
+        ) : null}
       </>
     )
   }

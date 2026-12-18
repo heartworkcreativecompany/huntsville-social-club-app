@@ -8,6 +8,7 @@ import LawEnforcementPage from '@/app/law-enforcement/page'
 import RefundPolicyPage from '@/app/refund-policy/page'
 import ReportingPage from '@/app/reporting/page'
 import SafetyPage from '@/app/safety/page'
+import PrivacyPage from '@/app/privacy/page'
 import TermsPage from '@/app/terms/page'
 import SiteFooter from '@/components/shell/site-footer'
 import {
@@ -220,6 +221,17 @@ describe('public dating policy pages', () => {
       'Event sponsorships are refundable in full if cancelled at least 14 days before the event. Cancellations within 14 days of the event are not refundable. If Huntsville Social Club cancels the event, the sponsor receives a full refund or can move the sponsorship to a future event.'
     )
     expect(main).toContain('for billing help')
+  })
+
+  it('says identity checks are handled by Didit', () => {
+    const privacy = renderToStaticMarkup(createElement(PrivacyPage))
+    const main = pageMain(privacy)
+    expect(main).toContain(
+      'Identity checks are handled by our verification partner, Didit'
+    )
+    expect(main).toContain('Last updated: December 18, 2026')
+    expect(main).toContain('href="https://didit.me"')
+    expect(main).not.toContain('Stripe Identity')
   })
 
   it('does not leave a sponsorship placeholder on the refund policy', () => {

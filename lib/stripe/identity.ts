@@ -253,7 +253,9 @@ export async function reconcileIdentityVerification(
 ): Promise<IdentityReconcileResult> {
   const { data: profile, error } = await supabase
     .from('profiles')
-    .select('identity_verification_status, identity_verification_session_id')
+    .select(
+      'identity_verification_status, identity_verification_session_id, identity_verification_provider'
+    )
     .eq('id', userId)
     .maybeSingle()
 
@@ -265,6 +267,9 @@ export async function reconcileIdentityVerification(
 
   const status = profile.identity_verification_status
   const sessionId = profile.identity_verification_session_id
+  if (profile.identity_verification_provider === 'didit') {
+    return { ok: true, outcome: 'unchanged' }
+  }
   if (!status || !IDENTITY_RECONCILE_STATUSES.has(status)) {
     return { ok: true, outcome: 'unchanged' }
   }
@@ -410,7 +415,8 @@ export async function markIdentitySessionPending(
   supabase: Supabase,
   userId: string,
   sessionId: string,
-  expectedSessionId: string | null
+  expectedSessionId: string | null,
+  provider?: 'stripe' | 'didit'
 ): Promise<IdentitySessionRegistration> {
   for (let attempt = 0; attempt < IDENTITY_WRITE_ATTEMPTS; attempt += 1) {
     const profile = await loadIdentityProfileSnapshot(supabase, userId)
@@ -437,6 +443,7 @@ export async function markIdentitySessionPending(
       approval_gates: gates,
       verification_state,
       updated_at: new Date().toISOString(),
+      ...(provider ? { identity_verification_provider: provider } : {}),
     })
     if (matched) return { ok: true }
   }

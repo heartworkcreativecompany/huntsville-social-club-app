@@ -6,6 +6,7 @@ import {
   type ApplicationStatus,
 } from '@/lib/application'
 import { buttonPrimaryClassName, buttonSecondaryClassName } from '@/lib/event-labels'
+import type { OnlineIdentityProvider } from '@/lib/identity/unavailable-notice'
 import { type ApprovalGates } from '@/lib/membership-systems'
 
 const STATUS_STEPS: {
@@ -57,7 +58,7 @@ export default function ApplicationStatusPanel({
   inPersonIdentityVerified = false,
   showSubmitBanner = false,
   showIdentityReturnNotice = false,
-  stripeIdentityEnabled = false,
+  onlineIdentityProvider = null,
 }: {
   status: ApplicationStatus
   submittedAt?: string | null
@@ -74,7 +75,7 @@ export default function ApplicationStatusPanel({
   inPersonIdentityVerified?: boolean
   showSubmitBanner?: boolean
   showIdentityReturnNotice?: boolean
-  stripeIdentityEnabled?: boolean
+  onlineIdentityProvider?: OnlineIdentityProvider | null
 }) {
   const next = nextActionForApplicant(status)
   const currentIdx = stepIndex(status)
@@ -168,7 +169,7 @@ export default function ApplicationStatusPanel({
           authPhoneE164={authPhoneE164}
           inPersonIdentityVerified={inPersonIdentityVerified}
           showIdentityReturnNotice={showIdentityReturnNotice}
-          stripeIdentityEnabled={stripeIdentityEnabled}
+          onlineIdentityProvider={onlineIdentityProvider}
         />
       ) : null}
 
