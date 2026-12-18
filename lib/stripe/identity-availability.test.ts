@@ -91,6 +91,7 @@ function applicantHtml(input: {
   onlineIdentityProvider?: 'didit' | 'stripe' | null
   inPersonIdentityVerified?: boolean
   identityVerifiedAt?: string
+  showIdentityReturnNotice?: boolean
 }) {
   return renderToStaticMarkup(
     createElement(ApplicantVerificationProgress, {
@@ -100,6 +101,7 @@ function applicantHtml(input: {
       onlineIdentityProvider: input.onlineIdentityProvider,
       inPersonIdentityVerified: input.inPersonIdentityVerified,
       identityVerifiedAt: input.identityVerifiedAt,
+      showIdentityReturnNotice: input.showIdentityReturnNotice,
     })
   )
 }
@@ -279,6 +281,8 @@ describe('identity surfaces when Stripe Identity is on', () => {
 
     expect(profile).toContain('onlineIdentityProvider={onlineIdentityProvider()}')
     expect(profile).toContain("params.identity === 'returned'")
+    expect(status).toContain("params.identity === 'return'")
+    expect(status).toContain("params.identity === 'returned'")
     expect(status).toContain('onlineIdentityProvider={onlineIdentityProvider()}')
     expect(panel).toContain('onlineIdentityProvider={onlineIdentityProvider}')
     expect(route.indexOf('if (!isStripeIdentityEnabled())')).toBeLessThan(
@@ -310,8 +314,11 @@ describe('identity surfaces when Stripe Identity is on', () => {
     const applicant = applicantHtml({
       identityVerificationStatus: 'not_started',
       onlineIdentityProvider: 'didit',
+      showIdentityReturnNotice: true,
     })
     expect(applicant).toContain('>Start verification<')
+    expect(applicant).toContain('Thanks.')
+    expect(applicant).toContain('confirming your verification. This usually takes a minute.')
     expect(applicant).toContain('data-identity-provider="didit"')
     expect(applicant).toContain('our secure verification partner, Didit')
     expect(applicant).not.toContain(IDENTITY_UNAVAILABLE_NOTICE)

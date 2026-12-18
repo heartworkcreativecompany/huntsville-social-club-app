@@ -45,6 +45,7 @@ type ProfileRow = {
   approval_gates: Record<string, string> | null
   verification_state: Record<string, string> | null
   identity_verification_last_error?: string | null
+  identity_verification_provider?: string | null
 }
 
 function session(input: {
@@ -361,6 +362,41 @@ describe('startMemberIdentityVerification', () => {
     expect(stripeState.create).not.toHaveBeenCalled()
     expect(db.profile.identity_verification_status).toBe('verified')
     expectNoForbiddenKeys(db.updates[0]!)
+  })
+
+  it('creates a fresh Stripe session instead of retrieving a Didit session id', async () => {
+    stripeState.create.mockResolvedValue({
+      id: 'vs_new',
+      url: 'https://verify.example/new',
+      status: 'requires_input',
+    })
+    const db = profileDb({
+      id: USER_ID,
+      identity_verification_status: 'pending',
+      identity_verification_session_id: 'didit-session',
+      identity_verification_provider: 'didit',
+      approval_gates: { identity_verified: 'pending_review' },
+      verification_state: { id_verified: 'pending_review' },
+    })
+
+    const result = await startMemberIdentityVerification({
+      supabase: db.supabase,
+      userId: USER_ID,
+      email: 'applicant@example.com',
+      applicationStatus: 'submitted',
+      identityStatus: 'pending',
+      storedSessionId: 'didit-session',
+      storedProvider: 'didit',
+    })
+
+    expect(result).toMatchObject({
+      ok: true,
+      sessionId: 'vs_new',
+      url: 'https://verify.example/new',
+    })
+    expect(stripeState.create).toHaveBeenCalledOnce()
+    expect(db.profile.identity_verification_session_id).toBe('vs_new')
+    expect(db.profile.identity_verification_provider).toBe('stripe')
   })
 })
 
@@ -760,6 +796,7 @@ describe('identity status call sites', () => {
   it('checks the stored session before creating another one', () => {
     expect(sessionRoute).toContain('startMemberIdentityVerification')
     expect(sessionRoute).toContain('identity_verification_session_id')
+    expect(sessionRoute).toContain('storedProvider: profile.identity_verification_provider')
     expect(sessionRoute).not.toContain('verificationSessions.create')
   })
 

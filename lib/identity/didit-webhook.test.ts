@@ -11,6 +11,7 @@ type Profile = {
   identity_verification_status: string
   identity_verification_session_id: string | null
   identity_verification_provider: string | null
+  identity_verification_event_at: string | null
   approval_gates: Record<string, string>
   verification_state: Record<string, string>
   identity_verified_at?: string | null
@@ -28,6 +29,7 @@ function profile(overrides: Partial<Profile> = {}): Profile {
     identity_verification_status: 'pending',
     identity_verification_session_id: 'sess-1',
     identity_verification_provider: 'didit',
+    identity_verification_event_at: null,
     approval_gates: { identity_verified: 'pending_review' },
     verification_state: { id_verified: 'pending_review' },
     application_status: 'submitted',
@@ -43,6 +45,7 @@ function memoryAdmin(input: { profile: Profile | null; inPerson?: boolean }) {
   const events = new Set<string>()
   const updates: Record<string, unknown>[] = []
   let failUpdate = false
+  let profileError = false
   const state = {
     profile: input.profile,
     inPerson: input.inPerson ?? false,
@@ -51,12 +54,27 @@ function memoryAdmin(input: { profile: Profile | null; inPerson?: boolean }) {
     failNextUpdate() {
       failUpdate = true
     },
+    failNextProfileRead() {
+      profileError = true
+    },
   }
 
   const admin = {
     from(table: string) {
       if (table === 'didit_webhook_events') {
         return {
+          select() {
+            return {
+              eq(_column: string, key: string) {
+                return {
+                  maybeSingle: async () => ({
+                    data: events.has(key) ? { event_key: key } : null,
+                    error: null,
+                  }),
+                }
+              },
+            }
+          },
           insert(row: { event_key: string }) {
             if (events.has(row.event_key)) {
               return Promise.resolve({
@@ -84,13 +102,19 @@ function memoryAdmin(input: { profile: Profile | null; inPerson?: boolean }) {
             return {
               eq() {
                 return {
-                  maybeSingle: async () => ({ data: state.profile, error: null }),
+                  maybeSingle: async () => {
+                    if (profileError) {
+                      profileError = false
+                      return { data: null, error: { message: 'profile read failed' } }
+                    }
+                    return { data: state.profile, error: null }
+                  },
                 }
               },
             }
           },
           update(patch: Record<string, unknown>) {
-            const filters: Array<{ op: 'eq' | 'neq'; column: string; value: unknown }> = []
+            const filters: Array<{ op: 'eq' | 'neq' | 'or'; column: string; value: unknown }> = []
             const chain = {
               eq(column: string, value: unknown) {
                 filters.push({ op: 'eq', column, value })
@@ -98,6 +122,10 @@ function memoryAdmin(input: { profile: Profile | null; inPerson?: boolean }) {
               },
               neq(column: string, value: unknown) {
                 filters.push({ op: 'neq', column, value })
+                return chain
+              },
+              or(value: string) {
+                filters.push({ op: 'or', column: 'identity_verification_event_at', value })
                 return chain
               },
               select() {
@@ -109,6 +137,7 @@ function memoryAdmin(input: { profile: Profile | null; inPerson?: boolean }) {
                 const matches =
                   current &&
                   filters.every((filter) => {
+                    if (filter.op === 'or') return eventFilterAllows(current, String(filter.value))
                     const value = (current as Record<string, unknown>)[filter.column]
                     return filter.op === 'eq' ? value === filter.value : value !== filter.value
                   })
@@ -150,6 +179,14 @@ function memoryAdmin(input: { profile: Profile | null; inPerson?: boolean }) {
   return { admin, state }
 }
 
+function eventFilterAllows(profile: Profile, filter: string): boolean {
+  const stored = profile.identity_verification_event_at
+  if (stored == null) return filter.includes('is.null')
+  const match = filter.match(/lte\."([^"]+)"/)
+  if (!match?.[1]) return false
+  return Date.parse(stored) <= Date.parse(match[1])
+}
+
 function event(overrides: Record<string, unknown> = {}) {
   return {
     webhook_type: 'status.updated',
@@ -183,7 +220,11 @@ describe('Didit webhook profile writes', () => {
 
     const patch = state.updates[0]
     expect(Object.keys(patch ?? {}).sort()).toEqual(
-      [...IDENTITY_SAFE_PROFILE_KEYS, 'identity_verification_provider'].sort()
+      [
+        ...IDENTITY_SAFE_PROFILE_KEYS,
+        'identity_verification_event_at',
+        'identity_verification_provider',
+      ].sort()
     )
     for (const key of IDENTITY_FORBIDDEN_PROFILE_KEYS) {
       expect(patch).not.toHaveProperty(key)
@@ -272,13 +313,70 @@ describe('Didit webhook profile writes', () => {
     expect(refresh.state.profile?.identity_verification_status).toBe('verified')
   })
 
-  it('drops the idempotency key when the profile write fails', async () => {
+  it('does not record the key when the profile read fails, so Didit can retry', async () => {
+    const { admin, state } = memoryAdmin({ profile: profile() })
+    state.failNextProfileRead()
+    await expect(applyDiditWebhook(admin as never, event())).rejects.toThrow(
+      'Didit profile lookup failed'
+    )
+    expect(state.events.has('evt-1')).toBe(false)
+    await expect(applyDiditWebhook(admin as never, event())).resolves.toBe('handled')
+    expect(state.profile?.identity_verification_status).toBe('verified')
+    expect(state.events.has('evt-1')).toBe(true)
+  })
+
+  it('retries a failed apply because the key is recorded only after the write', async () => {
     const { admin, state } = memoryAdmin({ profile: profile() })
     state.failNextUpdate()
     await expect(applyDiditWebhook(admin as never, event())).rejects.toThrow(
       'Didit profile update failed'
     )
     expect(state.events.has('evt-1')).toBe(false)
+    expect(state.updates).toEqual([])
+    await expect(applyDiditWebhook(admin as never, event())).resolves.toBe('handled')
+    expect(state.profile?.identity_verification_status).toBe('verified')
+    expect(state.events.has('evt-1')).toBe(true)
+  })
+
+  it('does not let an older Didit event overwrite a newer status', async () => {
+    const newer = '2026-12-18T18:00:00.000Z'
+    const { admin, state } = memoryAdmin({
+      profile: profile({
+        identity_verification_status: 'processing',
+        identity_verification_event_at: newer,
+      }),
+    })
+    await expect(
+      applyDiditWebhook(
+        admin as never,
+        event({
+          status: 'Declined',
+          created_at: Math.floor(Date.parse('2026-12-18T17:00:00.000Z') / 1000),
+        })
+      )
+    ).resolves.toBe('ignored')
+    expect(state.profile?.identity_verification_status).toBe('processing')
+    expect(state.profile?.identity_verification_event_at).toBe(newer)
+    expect(state.updates).toEqual([])
+
+    const fallback = memoryAdmin({
+      profile: profile({
+        identity_verification_status: 'processing',
+        identity_verification_event_at: newer,
+      }),
+    })
+    await expect(
+      applyDiditWebhook(
+        fallback.admin as never,
+        event({
+          event_id: 'evt-timestamp',
+          status: 'Abandoned',
+          timestamp: Math.floor(Date.parse('2026-12-18T16:00:00.000Z') / 1000),
+        })
+      )
+    ).resolves.toBe('ignored')
+    expect(fallback.state.profile?.identity_verification_status).toBe('processing')
+    expect(fallback.state.updates).toEqual([])
   })
 
   it('ignores non-session events without recording them', async () => {
@@ -297,12 +395,14 @@ describe('Didit webhook profile writes', () => {
       existingGates: {},
       existingVerification: {},
       lastError: null,
+      eventAt: '2026-12-18T18:00:00.000Z',
       now: '2026-12-18T18:00:00.000Z',
     })
     expect(patch.identity_verification_status).toBe('processing')
     expect(patch.identity_verification_provider).toBe('didit')
     expect(patch.approval_gates.identity_verified).toBe('pending_review')
     expect(patch.identity_verified_at).toBeNull()
+    expect(patch.identity_verification_event_at).toBe('2026-12-18T18:00:00.000Z')
   })
 
   it('keeps the migration local: provider check, stripe backfill, and locked webhook table', () => {
@@ -313,6 +413,7 @@ describe('Didit webhook profile writes', () => {
     expect(sql).toContain("array['stripe'::text, 'didit'::text]")
     expect(sql).toContain("identity_verification_provider = 'stripe'")
     expect(sql).toContain('identity_verification_session_id is not null')
+    expect(sql).toContain('identity_verification_event_at timestamptz')
     expect(sql).toContain('create table if not exists public.didit_webhook_events')
     expect(sql).toContain('enable row level security')
     expect(sql).not.toContain('create policy')

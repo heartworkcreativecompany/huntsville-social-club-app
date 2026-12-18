@@ -68,7 +68,7 @@ function enableDidit() {
   delete process.env.STRIPE_IDENTITY_ENABLED
 }
 
-function signedInClient() {
+function signedInClient(applicationStatus = 'submitted') {
   return {
     auth: {
       getUser: async () => ({ data: { user: { id: 'user-1' } } }),
@@ -78,7 +78,7 @@ function signedInClient() {
         eq: () => ({
           maybeSingle: async () => ({
             data: {
-              application_status: 'submitted',
+              application_status: applicationStatus,
               identity_verification_status: 'not_started',
               identity_verification_session_id: null,
               identity_verification_provider: null,
@@ -137,7 +137,7 @@ describe('POST /api/identity/session', () => {
     expect(state.createDidit).toHaveBeenCalledWith({
       profileId: 'user-1',
       callbackUrl:
-        'https://members.huntsvillesocialclub.com/profile?identity=returned',
+        'https://members.huntsvillesocialclub.com/application/status?identity=returned',
     })
     expect(state.markPending).toHaveBeenCalledWith(
       expect.anything(),
@@ -170,5 +170,33 @@ describe('POST /api/identity/session', () => {
     expect(logged).not.toContain('super-secret-key')
     expect(state.markPending).not.toHaveBeenCalled()
     error.mockRestore()
+  })
+
+  it('sends approved members back to profile and everyone else to application status', async () => {
+    enableDidit()
+    state.createAdminClient.mockReturnValue({ from: () => ({}) })
+    state.lookupInPerson.mockResolvedValue({ ok: true, record: null })
+    state.createDidit.mockResolvedValue({
+      ok: true,
+      sessionId: 'sess-approved',
+      url: 'https://verify.didit.me/session/sess-approved',
+    })
+    state.markPending.mockResolvedValue({ ok: true })
+    state.createClient.mockResolvedValue(signedInClient('approved'))
+
+    await POST()
+    expect(state.createDidit).toHaveBeenCalledWith({
+      profileId: 'user-1',
+      callbackUrl: 'https://members.huntsvillesocialclub.com/profile?identity=returned',
+    })
+
+    state.createDidit.mockClear()
+    state.createClient.mockResolvedValue(signedInClient('in_review'))
+    await POST()
+    expect(state.createDidit).toHaveBeenCalledWith({
+      profileId: 'user-1',
+      callbackUrl:
+        'https://members.huntsvillesocialclub.com/application/status?identity=returned',
+    })
   })
 })

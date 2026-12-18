@@ -47,6 +47,7 @@ export interface Database {
           identity_verified_at: string | null
           identity_verification_last_error: string | null
           identity_verification_provider: string | null
+          identity_verification_event_at: string | null
           application_status: string
           membership_intent: string | null
           application_draft: Json | null
@@ -137,6 +138,7 @@ export interface Database {
           identity_verified_at?: string | null
           identity_verification_last_error?: string | null
           identity_verification_provider?: string | null
+          identity_verification_event_at?: string | null
           verification_state?: Json
           approval_gates?: Json
           locality_confirmation?: Json
@@ -218,6 +220,7 @@ export interface Database {
           identity_verified_at?: string | null
           identity_verification_last_error?: string | null
           identity_verification_provider?: string | null
+          identity_verification_event_at?: string | null
           verification_state?: Json
           approval_gates?: Json
           locality_confirmation?: Json

@@ -306,6 +306,8 @@ export async function startMemberIdentityVerification(input: {
   applicationStatus: string | null
   identityStatus: string | null
   storedSessionId: string | null
+  /** When this is didit, storedSessionId is not a Stripe session and must not be retrieved. */
+  storedProvider?: string | null
 }): Promise<
   | {
       ok: true
@@ -323,7 +325,8 @@ export async function startMemberIdentityVerification(input: {
     }
   }
 
-  if (input.storedSessionId) {
+  const replacingDiditSession = input.storedProvider === 'didit'
+  if (input.storedSessionId && !replacingDiditSession) {
     let existing: Stripe.Identity.VerificationSession
     try {
       existing = await getStripe().identity.verificationSessions.retrieve(
@@ -385,7 +388,8 @@ export async function startMemberIdentityVerification(input: {
     input.supabase,
     input.userId,
     session.sessionId,
-    input.storedSessionId
+    input.storedSessionId,
+    replacingDiditSession ? 'stripe' : undefined
   )
 
   if (!registration.ok) {

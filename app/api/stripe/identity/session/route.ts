@@ -46,7 +46,7 @@ export async function POST() {
   const { data: profile } = await supabase
     .from('profiles')
     .select(
-      'application_status, identity_verification_status, identity_verification_session_id'
+      'application_status, identity_verification_status, identity_verification_session_id, identity_verification_provider'
     )
     .eq('id', user.id)
     .maybeSingle()
@@ -63,6 +63,7 @@ export async function POST() {
       applicationStatus: profile.application_status,
       identityStatus: profile.identity_verification_status,
       storedSessionId: profile.identity_verification_session_id,
+      storedProvider: profile.identity_verification_provider,
     })
 
     if (!result.ok) {

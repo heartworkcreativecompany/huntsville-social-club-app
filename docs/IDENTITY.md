@@ -16,4 +16,8 @@ The app checks `X-Signature-V2` first, then `X-Signature`, including the `-Previ
 
 ### Session return
 
-Didit sends the member back to `/profile?identity=returned`. The profile card shows a short confirming message until the webhook updates the status.
+Approved members return to `/profile?identity=returned`. Everyone else returns to `/application/status?identity=returned`. Both pages show a short confirming message until the webhook updates the status. Stripe Identity still returns to `/application/status?identity=return`.
+
+### Deploy order
+
+Apply `supabase/migrations/20261218120000_didit_identity_provider.sql` to production before merging this change. Confirm `profiles.identity_verification_provider`, `profiles.identity_verification_event_at`, and `didit_webhook_events` exist, then merge. The app reads those columns. Merging first will break identity reads. Do not enable `DIDIT_IDENTITY_ENABLED` until that migration is applied.

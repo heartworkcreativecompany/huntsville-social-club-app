@@ -19,7 +19,14 @@ type IdentityClient = SupabaseClient<Database>
 
 export type DiditProfilePatch = IdentityProfilePatch & {
   identity_verification_provider: 'didit'
+  identity_verification_event_at: string
 }
+
+const DIDIT_PATCH_KEYS = new Set<string>([
+  ...IDENTITY_SAFE_PROFILE_KEYS,
+  'identity_verification_provider',
+  'identity_verification_event_at',
+])
 
 export type DiditWebhookOutcome = 'handled' | 'duplicate' | 'ignored'
 
@@ -28,6 +35,7 @@ type DiditProfileRow = {
   identity_verification_status: string
   identity_verification_session_id: string | null
   identity_verification_provider: string | null
+  identity_verification_event_at: string | null
   approval_gates: unknown
   verification_state: unknown
 }
@@ -38,6 +46,7 @@ export function buildDiditProfilePatch(input: {
   existingGates: unknown
   existingVerification: unknown
   lastError: string | null
+  eventAt: string
   now?: string
 }): DiditProfilePatch {
   const now = input.now ?? new Date().toISOString()
@@ -67,6 +76,7 @@ export function buildDiditProfilePatch(input: {
     verification_state,
     updated_at: now,
     identity_verification_provider: 'didit',
+    identity_verification_event_at: input.eventAt,
   }
 
   for (const key of IDENTITY_FORBIDDEN_PROFILE_KEYS) {
@@ -75,17 +85,38 @@ export function buildDiditProfilePatch(input: {
     }
   }
 
-  const allowed = new Set<string>([
-    ...IDENTITY_SAFE_PROFILE_KEYS,
-    'identity_verification_provider',
-  ])
   for (const key of Object.keys(patch)) {
-    if (!allowed.has(key)) {
+    if (!DIDIT_PATCH_KEYS.has(key)) {
       throw new Error(`Identity patch must not include ${key}`)
     }
   }
 
   return patch
+}
+
+/** Unix seconds on created_at, otherwise the same shape on timestamp. */
+export function diditEventTimeIso(body: unknown): string | null {
+  if (!body || typeof body !== 'object') return null
+  const record = body as Record<string, unknown>
+  return unixSecondsToIso(record.created_at) ?? unixSecondsToIso(record.timestamp)
+}
+
+function unixSecondsToIso(value: unknown): string | null {
+  const seconds =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^\d+$/.test(value)
+        ? Number(value)
+        : null
+  if (seconds == null || !Number.isFinite(seconds)) return null
+  const iso = new Date(seconds * 1000).toISOString()
+  return Number.isNaN(Date.parse(iso)) ? null : iso
+}
+
+function eventIsOlderThan(stored: string | null, eventAt: string | null): boolean {
+  if (!stored) return false
+  if (!eventAt) return true
+  return Date.parse(stored) > Date.parse(eventAt)
 }
 
 function sessionStatusEvent(body: unknown): {
@@ -119,6 +150,7 @@ export function decideDiditProfileWrite(input: {
   profile: DiditProfileRow | null
   inPersonVerified: boolean
   lastError: string | null
+  eventAt: string | null
   now?: string
 }): { kind: 'ignore' } | { kind: 'apply'; patch: DiditProfilePatch } {
   const mapped = mapDiditIdentityStatus(input.diditStatus)
@@ -128,6 +160,9 @@ export function decideDiditProfileWrite(input: {
     return { kind: 'ignore' }
   }
   if (input.profile.id.length === 0) return { kind: 'ignore' }
+  if (eventIsOlderThan(input.profile.identity_verification_event_at, input.eventAt)) {
+    return { kind: 'ignore' }
+  }
 
   const alreadyVerified =
     input.profile.identity_verification_status === 'verified' || input.inPersonVerified
@@ -141,6 +176,7 @@ export function decideDiditProfileWrite(input: {
       existingGates: input.profile.approval_gates,
       existingVerification: input.profile.verification_state,
       lastError: input.lastError,
+      eventAt: input.eventAt ?? input.now ?? new Date().toISOString(),
       now: input.now,
     }),
   }
@@ -149,17 +185,32 @@ export function decideDiditProfileWrite(input: {
 async function loadDiditProfile(
   admin: IdentityClient,
   profileId: string
-): Promise<DiditProfileRow | null> {
+): Promise<
+  | { ok: true; profile: DiditProfileRow | null }
+  | { ok: false }
+> {
   const { data, error } = await admin
     .from('profiles')
     .select(
-      'id, identity_verification_status, identity_verification_session_id, identity_verification_provider, approval_gates, verification_state'
+      'id, identity_verification_status, identity_verification_session_id, identity_verification_provider, identity_verification_event_at, approval_gates, verification_state'
     )
     .eq('id', profileId)
     .maybeSingle()
 
-  if (error || !data) return null
-  return data
+  if (error) return { ok: false }
+  return { ok: true, profile: data }
+}
+
+async function recordDiditEvent(
+  admin: IdentityClient,
+  eventId: string
+): Promise<'recorded' | 'duplicate'> {
+  const inserted = await admin.from('didit_webhook_events').insert({
+    event_key: eventId,
+  })
+  if (!inserted.error) return 'recorded'
+  if (inserted.error.code === '23505') return 'duplicate'
+  throw new Error('Didit webhook event insert failed')
 }
 
 export async function applyDiditWebhook(
@@ -169,47 +220,55 @@ export async function applyDiditWebhook(
   const event = sessionStatusEvent(body)
   if (!event) return 'ignored'
 
-  const inserted = await admin.from('didit_webhook_events').insert({
-    event_key: event.eventId,
+  const seen = await admin
+    .from('didit_webhook_events')
+    .select('event_key')
+    .eq('event_key', event.eventId)
+    .maybeSingle()
+  if (seen.error) throw new Error('Didit webhook event lookup failed')
+  if (seen.data) return 'duplicate'
+
+  const loaded = await loadDiditProfile(admin, event.vendorData)
+  if (!loaded.ok) throw new Error('Didit profile lookup failed')
+
+  const inPerson = loaded.profile
+    ? await lookupActiveInPersonIdentity(admin, loaded.profile.id)
+    : { ok: true as const, record: null }
+  if (!inPerson.ok) throw new Error('Didit in-person lookup failed')
+
+  const eventAt = diditEventTimeIso(body)
+  const decision = decideDiditProfileWrite({
+    diditStatus: event.status,
+    sessionId: event.sessionId,
+    profile: loaded.profile,
+    inPersonVerified: Boolean(inPerson.record),
+    lastError:
+      mapDiditIdentityStatus(event.status) === 'requires_input'
+        ? diditMemberRetryReason(body)
+        : null,
+    eventAt,
   })
-  if (inserted.error) {
-    if (inserted.error.code === '23505') return 'duplicate'
-    throw new Error('Didit webhook event insert failed')
+  if (decision.kind === 'ignore') {
+    const recorded = await recordDiditEvent(admin, event.eventId)
+    return recorded === 'duplicate' ? 'duplicate' : 'ignored'
   }
 
-  try {
-    const profile = await loadDiditProfile(admin, event.vendorData)
-    const inPerson = profile
-      ? await lookupActiveInPersonIdentity(admin, profile.id)
-      : { ok: true as const, record: null }
-    if (!inPerson.ok) throw new Error('Didit in-person lookup failed')
-
-    const decision = decideDiditProfileWrite({
-      diditStatus: event.status,
-      sessionId: event.sessionId,
-      profile,
-      inPersonVerified: Boolean(inPerson.record),
-      lastError:
-        mapDiditIdentityStatus(event.status) === 'requires_input'
-          ? diditMemberRetryReason(body)
-          : null,
-    })
-    if (decision.kind === 'ignore') return 'ignored'
-
-    let query = admin
-      .from('profiles')
-      .update(decision.patch)
-      .eq('id', event.vendorData)
-      .eq('identity_verification_session_id', event.sessionId)
-      .eq('identity_verification_provider', 'didit')
-    if (decision.patch.identity_verification_status !== 'verified') {
-      query = query.neq('identity_verification_status', 'verified')
-    }
-    const updated = await query.select('id')
-    if (updated.error) throw new Error('Didit profile update failed')
-    return 'handled'
-  } catch (error) {
-    await admin.from('didit_webhook_events').delete().eq('event_key', event.eventId)
-    throw error
+  let query = admin
+    .from('profiles')
+    .update(decision.patch)
+    .eq('id', event.vendorData)
+    .eq('identity_verification_session_id', event.sessionId)
+    .eq('identity_verification_provider', 'didit')
+    .or(
+      `identity_verification_event_at.is.null,identity_verification_event_at.lte."${decision.patch.identity_verification_event_at}"`
+    )
+  if (decision.patch.identity_verification_status !== 'verified') {
+    query = query.neq('identity_verification_status', 'verified')
   }
+  const updated = await query.select('id')
+  if (updated.error) throw new Error('Didit profile update failed')
+
+  const recorded = await recordDiditEvent(admin, event.eventId)
+  if (recorded === 'duplicate') return 'duplicate'
+  return updated.data && updated.data.length > 0 ? 'handled' : 'ignored'
 }

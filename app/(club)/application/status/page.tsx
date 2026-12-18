@@ -66,7 +66,8 @@ export default async function ApplicationStatusPage({
   )
 
   const showSubmitBanner = params.submitted === '1'
-  const showIdentityReturnNotice = params.identity === 'return'
+  const showIdentityReturnNotice =
+    params.identity === 'return' || params.identity === 'returned'
 
   return (
     <>

@@ -81,9 +81,13 @@ export async function POST() {
   }
 
   try {
+    const returnPath =
+      applicationStatus === 'approved'
+        ? '/profile?identity=returned'
+        : '/application/status?identity=returned'
     const created = await createDiditVerificationSession({
       profileId: user.id,
-      callbackUrl: `${appOrigin()}/profile?identity=returned`,
+      callbackUrl: `${appOrigin()}${returnPath}`,
     })
     if (!created.ok) {
       console.error('[didit] session_create_failed', created.code)

@@ -1,10 +1,14 @@
 -- Didit online identity provider.
--- Adds the provider column and a webhook idempotency table.
+-- Adds the provider column, the event time used to ignore older Didit
+-- webhooks, and a webhook idempotency table.
 -- Does not change identity_verification_status values or the in-person table.
 -- Does not store document images, selfies, or decision payloads.
 
 alter table public.profiles
   add column if not exists identity_verification_provider text;
+
+alter table public.profiles
+  add column if not exists identity_verification_event_at timestamptz;
 
 do $$
 begin
@@ -24,6 +28,9 @@ end $$;
 
 comment on column public.profiles.identity_verification_provider is
   'Online identity provider for identity_verification_session_id: stripe or didit. Null when no online session has been stored. In-person verification is a separate table.';
+
+comment on column public.profiles.identity_verification_event_at is
+  'Time of the online identity event last applied. A Didit webhook older than this value does not overwrite the profile.';
 
 update public.profiles
 set identity_verification_provider = 'stripe'
