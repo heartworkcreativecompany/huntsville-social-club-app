@@ -51,6 +51,35 @@ vi.mock('@/lib/load-profile', () => ({
 vi.mock('@/lib/approval-gate-sync', () => ({
   syncEmailApprovalGateForUser: async () => undefined,
 }))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: (table: string) => {
+      if (table !== 'profiles') {
+        const empty = {
+          eq: () => empty,
+          is: () => empty,
+          maybeSingle: async () => ({ data: null, error: null }),
+        }
+        return { select: () => empty }
+      }
+      return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: {
+                identity_verification_status: 'processing',
+                identity_verification_session_id: 'vs_current',
+                identity_verification_provider: 'stripe',
+              },
+              error: null,
+            }),
+          }),
+        }),
+      }
+    },
+  }),
+}))
+
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     auth: {

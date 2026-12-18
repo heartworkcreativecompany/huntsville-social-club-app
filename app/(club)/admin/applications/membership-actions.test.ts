@@ -27,6 +27,13 @@ vi.mock('@/lib/supabase/server', () => ({
           }),
         }),
       }),
+    }),
+  }),
+}))
+
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: () => ({
       update: (patch: Record<string, unknown>) => {
         updates.push(patch)
         return {
@@ -35,10 +42,6 @@ vi.mock('@/lib/supabase/server', () => ({
       },
     }),
   }),
-}))
-
-vi.mock('@/lib/supabase/admin', () => ({
-  createAdminClient: () => null,
 }))
 
 describe('resetIdentityVerification', () => {

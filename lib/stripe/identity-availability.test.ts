@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   configured: true,
   start: vi.fn(),
   createClient: vi.fn(),
+  admin: { id: 'service-role' },
 }))
 
 vi.mock('@/lib/stripe/config', () => ({
@@ -24,6 +25,10 @@ vi.mock('@/lib/stripe/identity', () => ({
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => state.createClient(),
+}))
+
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => state.admin,
 }))
 
 import ApplicantVerificationProgress from '@/components/application/applicant-verification-progress'
@@ -256,6 +261,12 @@ describe('identity surfaces when Stripe Identity is on', () => {
       url: 'https://verify.stripe.com/start/vs_123',
     })
     expect(state.start).toHaveBeenCalledOnce()
+    expect(state.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        supabase: state.admin,
+        userId: 'user-1',
+      })
+    )
 
     state.start.mockClear()
     state.configured = false

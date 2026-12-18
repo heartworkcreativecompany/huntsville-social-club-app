@@ -2,11 +2,11 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { createClient } from '@/lib/supabase/client'
 import {
   buttonPrimaryClassName,
   inputClassName,
 } from '@/lib/event-labels'
+import { updateMemberRole } from './actions'
 
 type RoleUpdateProps = {
   userId: string
@@ -14,7 +14,6 @@ type RoleUpdateProps = {
 }
 
 export default function RoleUpdate({ userId, currentRole }: RoleUpdateProps) {
-  const supabase = createClient()
   const router = useRouter()
   const [role, setRole] = useState(currentRole || 'member')
   const [message, setMessage] = useState('')
@@ -22,16 +21,9 @@ export default function RoleUpdate({ userId, currentRole }: RoleUpdateProps) {
   const handleSave = async () => {
     setMessage('Saving...')
 
-    const { error } = await supabase
-      .from('profiles')
-      .update({
-        role,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', userId)
-
-    if (error) {
-      setMessage(error.message)
+    const result = await updateMemberRole(userId, role)
+    if (result.error) {
+      setMessage(result.error)
       return
     }
 

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/lib/database.types'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { authPhoneConfirmedForSubmittedE164 } from '@/lib/member-phone-auth'
 import { phonesMatchE164 } from '@/lib/member-phone'
 import {
@@ -30,7 +31,12 @@ async function updateGatesAndVerification(
     parseVerificationState(profile?.verification_state)
   )
 
-  await supabase
+  const admin = createAdminClient()
+  if (!admin) {
+    throw new Error('Admin database client is unavailable.')
+  }
+
+  const { error } = await admin
     .from('profiles')
     .update({
       approval_gates: gates,
@@ -39,6 +45,10 @@ async function updateGatesAndVerification(
       updated_at: new Date().toISOString(),
     })
     .eq('id', userId)
+
+  if (error) {
+    throw new Error(error.message)
+  }
 }
 
 /** Sync email_verified gate when Supabase Auth confirms the account email. */
@@ -130,7 +140,12 @@ export async function resetPhoneApprovalGateForUser(
   const verification = parseVerificationState(profile.verification_state)
   delete verification.phone
 
-  await supabase
+  const admin = createAdminClient()
+  if (!admin) {
+    throw new Error('Admin database client is unavailable.')
+  }
+
+  const { error } = await admin
     .from('profiles')
     .update({
       approval_gates: gates,
@@ -140,4 +155,8 @@ export async function resetPhoneApprovalGateForUser(
       updated_at: new Date().toISOString(),
     })
     .eq('id', userId)
+
+  if (error) {
+    throw new Error(error.message)
+  }
 }

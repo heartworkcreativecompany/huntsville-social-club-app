@@ -142,7 +142,12 @@ export async function submitApplication() {
   const locality = localityFromDraft(draft)
   locality.reviewStatus = 'pending_review'
 
-  const { error } = await supabase
+  const admin = createAdminClient()
+  if (!admin) {
+    return { error: 'Could not submit your application. Please try again.' }
+  }
+
+  const { error } = await admin
     .from('profiles')
     .update({
       application_status: 'submitted',

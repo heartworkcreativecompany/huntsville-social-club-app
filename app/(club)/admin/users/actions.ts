@@ -29,6 +29,36 @@ async function requireAdmin() {
   return { error: null, userId: user.id }
 }
 
+const MEMBER_ROLES = new Set(['member', 'host', 'admin'])
+
+export async function updateMemberRole(targetUserId: string, role: string) {
+  const auth = await requireAdmin()
+  if (auth.error || !auth.userId) {
+    return { error: auth.error ?? 'Unauthorized' }
+  }
+
+  if (!MEMBER_ROLES.has(role)) {
+    return { error: 'Choose a valid role.' }
+  }
+
+  const admin = requireAdminClient()
+  const { error } = await admin
+    .from('profiles')
+    .update({
+      role,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', targetUserId)
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/admin/users')
+  revalidatePath(`/admin/users/${targetUserId}`)
+  return { success: true as const }
+}
+
 /**
  * Admin-only: mirror profiles.full_name into Auth user_metadata for Users list.
  * Idempotent. Returns counts only (updated / skipped / failed).

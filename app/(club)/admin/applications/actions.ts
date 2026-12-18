@@ -81,7 +81,7 @@ export async function updateApplicationStatus(
   const billing = parseMembershipBilling(applicant?.membership_billing)
   const billingUpdate = membershipBillingForApproval(billing)
 
-  const { error } = await auth.supabase
+  const { error } = await admin
     .from('profiles')
     .update({
       application_status: status,

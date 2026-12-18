@@ -43,9 +43,10 @@ export default async function ApplicationStatusPage({
     params.identity === 'return' ||
     identityStatus === 'pending' ||
     identityStatus === 'processing'
-  if (shouldReconcileIdentity) {
+  const admin = createAdminClient()
+  if (shouldReconcileIdentity && admin) {
     try {
-      const reconciled = await reconcileIdentityVerification(viewer.userId, supabase)
+      const reconciled = await reconcileIdentityVerification(viewer.userId, admin)
       if (!reconciled.ok) {
         console.error('[identity] verification status refresh failed')
       }
@@ -62,7 +63,7 @@ export default async function ApplicationStatusPage({
     gates.email_verified = 'approved'
   }
   const inPersonIdentity = await loadActiveInPersonIdentity(
-    createAdminClient(),
+    admin,
     viewer.userId
   )
 

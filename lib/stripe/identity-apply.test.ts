@@ -837,19 +837,23 @@ describe('identity status call sites', () => {
   )
 
   it('reconciles only the signed-in applicant on the status page', () => {
-    expect(statusPage).toContain('reconcileIdentityVerification(viewer.userId, supabase)')
+    expect(statusPage).toContain('const admin = createAdminClient()')
+    expect(statusPage).toContain('reconcileIdentityVerification(viewer.userId, admin)')
     expect(statusPage).toContain("params.identity === 'return'")
     expect(statusPage).toContain("identityStatus === 'pending'")
     expect(statusPage).toContain("identityStatus === 'processing'")
     expect(statusPage).toContain('loadActiveInPersonIdentity(')
     expect(statusPage).toContain('viewer.userId')
     expect(statusPage).not.toContain(
-      'reconcileIdentityVerification(viewer.userId, createAdminClient()'
+      'reconcileIdentityVerification(viewer.userId, supabase)'
     )
   })
 
   it('checks the stored session before creating another one', () => {
     expect(sessionRoute).toContain('startMemberIdentityVerification')
+    expect(sessionRoute).toContain('const admin = createAdminClient()')
+    expect(sessionRoute).toContain('supabase: admin')
+    expect(sessionRoute).toContain('userId: user.id')
     expect(sessionRoute).toContain('identity_verification_session_id')
     expect(sessionRoute).toContain('storedProvider: profile.identity_verification_provider')
     expect(sessionRoute).not.toContain('verificationSessions.create')

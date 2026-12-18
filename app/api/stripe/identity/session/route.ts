@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { startMemberIdentityVerification } from '@/lib/stripe/identity'
 import { isStripeIdentityConfigured } from '@/lib/stripe/config'
@@ -55,9 +56,17 @@ export async function POST() {
     return NextResponse.json({ error: 'Profile not found.' }, { status: 404 })
   }
 
+  const admin = createAdminClient()
+  if (!admin) {
+    return NextResponse.json(
+      { error: 'Could not start identity verification. Please try again.' },
+      { status: 503 }
+    )
+  }
+
   try {
     const result = await startMemberIdentityVerification({
-      supabase,
+      supabase: admin,
       userId: user.id,
       email: user.email,
       applicationStatus: profile.application_status,

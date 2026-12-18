@@ -69,7 +69,9 @@ function enableDidit() {
 }
 
 function signedInClient(applicationStatus = 'submitted') {
+  const update = vi.fn()
   return {
+    update,
     auth: {
       getUser: async () => ({ data: { user: { id: 'user-1' } } }),
     },
@@ -86,6 +88,7 @@ function signedInClient(applicationStatus = 'submitted') {
           }),
         }),
       }),
+      update,
     }),
   }
 }
@@ -119,8 +122,10 @@ describe('POST /api/identity/session', () => {
 
   it('saves the Didit session id and provider', async () => {
     enableDidit()
-    state.createClient.mockResolvedValue(signedInClient())
-    state.createAdminClient.mockReturnValue({ from: () => ({}) })
+    const member = signedInClient()
+    const admin = { from: () => ({}) }
+    state.createClient.mockResolvedValue(member)
+    state.createAdminClient.mockReturnValue(admin)
     state.lookupInPerson.mockResolvedValue({ ok: true, record: null })
     state.createDidit.mockResolvedValue({
       ok: true,
@@ -140,12 +145,13 @@ describe('POST /api/identity/session', () => {
         'https://members.huntsvillesocialclub.com/application/status?identity=returned',
     })
     expect(state.markPending).toHaveBeenCalledWith(
-      expect.anything(),
+      admin,
       'user-1',
       'sess-1',
       null,
       'didit'
     )
+    expect(member.update).not.toHaveBeenCalled()
   })
 
   it('returns a generic 502 when Didit fails and does not leak the key or body', async () => {

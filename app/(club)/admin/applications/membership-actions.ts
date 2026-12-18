@@ -43,6 +43,10 @@ async function requireAdmin() {
   return { error: null, supabase, userId: user.id }
 }
 
+function profileWriter() {
+  return createAdminClient()
+}
+
 export async function updateApprovalGate(
   applicantId: string,
   gate: ApprovalGateKey,
@@ -70,7 +74,10 @@ export async function updateApprovalGate(
     parseVerificationState(profile?.verification_state)
   )
 
-  const { error } = await auth.supabase
+  const writer = profileWriter()
+  if (!writer) return { error: 'Admin database client is unavailable.' }
+
+  const { error } = await writer
     .from('profiles')
     .update({
       approval_gates: gates,
@@ -159,7 +166,10 @@ export async function updateLocalityReview(
     parseVerificationState(profile?.verification_state)
   )
 
-  const { error } = await auth.supabase
+  const writer = profileWriter()
+  if (!writer) return { error: 'Admin database client is unavailable.' }
+
+  const { error } = await writer
     .from('profiles')
     .update({
       locality_confirmation: locality,
@@ -257,7 +267,10 @@ export async function updatePremiumVerification(
     billing.tier = 'vendor_reviewed'
   }
 
-  const { error } = await auth.supabase
+  const writer = profileWriter()
+  if (!writer) return { error: 'Admin database client is unavailable.' }
+
+  const { error } = await writer
     .from('profiles')
     .update({
       premium_verification: next,
@@ -303,7 +316,10 @@ export async function updateMembershipBilling(
     },
   }
 
-  const { error } = await auth.supabase
+  const writer = profileWriter()
+  if (!writer) return { error: 'Admin database client is unavailable.' }
+
+  const { error } = await writer
     .from('profiles')
     .update({
       membership_billing: next,
@@ -399,7 +415,10 @@ export async function resetIdentityVerification(applicantId: string) {
   )
   verification.id_verified = 'incomplete'
 
-  const { error } = await auth.supabase
+  const writer = profileWriter()
+  if (!writer) return { error: 'Admin database client is unavailable.' }
+
+  const { error } = await writer
     .from('profiles')
     .update({
       identity_verification_status: 'not_started',
