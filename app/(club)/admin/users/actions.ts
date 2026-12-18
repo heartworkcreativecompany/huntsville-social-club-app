@@ -41,17 +41,38 @@ export async function updateMemberRole(targetUserId: string, role: string) {
     return { error: 'Choose a valid role.' }
   }
 
+  if (targetUserId === auth.userId) {
+    return { error: "You can't change your own role." }
+  }
+
   const admin = requireAdminClient()
-  const { error } = await admin
+  const { data: target, error: loadError } = await admin
+    .from('profiles')
+    .select('id')
+    .eq('id', targetUserId)
+    .maybeSingle()
+
+  if (loadError) {
+    return { error: loadError.message }
+  }
+  if (!target) {
+    return { error: 'Member not found.' }
+  }
+
+  const { data: updated, error } = await admin
     .from('profiles')
     .update({
       role,
       updated_at: new Date().toISOString(),
     })
     .eq('id', targetUserId)
+    .select('id')
 
   if (error) {
     return { error: error.message }
+  }
+  if (!updated?.length) {
+    return { error: 'Member not found.' }
   }
 
   revalidatePath('/admin/users')

@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import ApplicationStatusPanel from '@/components/application/application-status-panel'
 import PageHeader from '@/components/ui/page-header'
 import { syncEmailApprovalGateForUser } from '@/lib/approval-gate-sync'
+import { captureOperationalError } from '@/lib/capture-error'
 import { loadActiveInPersonIdentity } from '@/lib/identity-verification-admin'
 import { loadProfileForUser } from '@/lib/load-profile'
 import { parseApprovalGates } from '@/lib/membership-systems'
@@ -34,7 +35,11 @@ export default async function ApplicationStatusPage({
 
   const emailConfirmed = Boolean(user?.email_confirmed_at)
   if (emailConfirmed) {
-    await syncEmailApprovalGateForUser(supabase, viewer.userId, true)
+    try {
+      await syncEmailApprovalGateForUser(supabase, viewer.userId, true)
+    } catch {
+      captureOperationalError('email_approval_gate_sync', 'sync_failed')
+    }
   }
 
   let profile = viewer.profile

@@ -147,7 +147,7 @@ export async function submitApplication() {
     return { error: 'Could not submit your application. Please try again.' }
   }
 
-  const { error } = await admin
+  const { data: submitted, error } = await admin
     .from('profiles')
     .update({
       application_status: 'submitted',
@@ -159,10 +159,16 @@ export async function submitApplication() {
       updated_at: new Date().toISOString(),
     })
     .eq('id', user.id)
+    .in('application_status', ['draft', 'needs_info'])
+    .select('id')
 
   if (error) {
     captureOperationalError('application_submit', error)
     return { error: error.message }
+  }
+
+  if (!submitted?.length) {
+    return { error: 'This application cannot be submitted right now.' }
   }
 
   await syncAuthDisplayNameBestEffort({
