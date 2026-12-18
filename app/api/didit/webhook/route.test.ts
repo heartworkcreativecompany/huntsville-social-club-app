@@ -52,4 +52,94 @@ describe('POST /api/didit/webhook', () => {
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ ok: true, outcome: 'ignored' })
   })
+
+  it('ignores a signed Didit console test event without querying the database', async () => {
+    process.env.DIDIT_WEBHOOK_SECRET = SECRET
+    const rawBody = JSON.stringify({
+      webhook_type: 'status.updated',
+      event_id: 'evt-console-test',
+      session_id: 'sess-console-test',
+      vendor_data: 'test-vendor-data-123',
+      status: 'Approved',
+    })
+    const signature = diditSignatureHex(SECRET, diditCanonicalJson(JSON.parse(rawBody)))
+    const from = vi.fn(() => {
+      throw new Error('should not query')
+    })
+    state.createAdminClient.mockReturnValue({ from })
+
+    const response = await POST(signedRequest(rawBody, signature))
+
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ ok: true, outcome: 'ignored' })
+    expect(from).not.toHaveBeenCalled()
+  })
+
+  it('ignores a signed test_webhook flag without writing', async () => {
+    process.env.DIDIT_WEBHOOK_SECRET = SECRET
+    const rawBody = JSON.stringify({
+      webhook_type: 'status.updated',
+      event_id: 'evt-test-flag',
+      session_id: 'sess-test-flag',
+      vendor_data: '11111111-1111-4111-8111-111111111111',
+      status: 'Approved',
+      metadata: { test_webhook: true },
+    })
+    const signature = diditSignatureHex(SECRET, diditCanonicalJson(JSON.parse(rawBody)))
+    const from = vi.fn(() => {
+      throw new Error('should not query')
+    })
+    state.createAdminClient.mockReturnValue({ from })
+
+    const response = await POST(signedRequest(rawBody, signature))
+
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ ok: true, outcome: 'ignored' })
+    expect(from).not.toHaveBeenCalled()
+  })
+
+  it('returns 500 when a real member lookup fails so Didit retries', async () => {
+    process.env.DIDIT_WEBHOOK_SECRET = SECRET
+    const rawBody = JSON.stringify({
+      webhook_type: 'status.updated',
+      event_id: 'evt-db-error',
+      session_id: 'sess-db-error',
+      vendor_data: '11111111-1111-4111-8111-111111111111',
+      status: 'Approved',
+    })
+    const signature = diditSignatureHex(SECRET, diditCanonicalJson(JSON.parse(rawBody)))
+    state.createAdminClient.mockReturnValue({
+      from(table: string) {
+        if (table === 'didit_webhook_events') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+            }),
+          }
+        }
+        if (table === 'profiles') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: null,
+                  error: { message: 'connection failed' },
+                }),
+              }),
+            }),
+          }
+        }
+        throw new Error(`unexpected table ${table}`)
+      },
+    })
+
+    const response = await POST(signedRequest(rawBody, signature))
+
+    expect(response.status).toBe(500)
+    await expect(response.json()).resolves.toEqual({
+      error: 'Could not record verification.',
+    })
+  })
 })

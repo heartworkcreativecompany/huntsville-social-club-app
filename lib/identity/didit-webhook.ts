@@ -120,6 +120,16 @@ function eventIsOlderThan(stored: string | null, eventAt: string | null): boolea
   return Date.parse(stored) > Date.parse(eventAt)
 }
 
+const PROFILE_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function isDiditTestWebhook(body: unknown): boolean {
+  if (!body || typeof body !== 'object') return false
+  const metadata = (body as Record<string, unknown>).metadata
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return false
+  return (metadata as Record<string, unknown>).test_webhook === true
+}
+
 function sessionStatusEvent(body: unknown): {
   eventId: string
   sessionId: string
@@ -133,7 +143,7 @@ function sessionStatusEvent(body: unknown): {
   if (typeof record.session_id !== 'string' || record.session_id.length === 0) {
     return null
   }
-  if (typeof record.vendor_data !== 'string' || record.vendor_data.length === 0) {
+  if (typeof record.vendor_data !== 'string' || !PROFILE_UUID.test(record.vendor_data)) {
     return null
   }
   if (typeof record.status !== 'string' || record.status.length === 0) return null
@@ -218,6 +228,7 @@ export async function applyDiditWebhook(
   admin: IdentityClient,
   body: unknown
 ): Promise<DiditWebhookOutcome> {
+  if (isDiditTestWebhook(body)) return 'ignored'
   const event = sessionStatusEvent(body)
   if (!event) return 'ignored'
 
