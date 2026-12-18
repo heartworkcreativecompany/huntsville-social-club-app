@@ -8,6 +8,7 @@ import { loadProfileForUser } from '@/lib/load-profile'
 import { parseApprovalGates } from '@/lib/membership-systems'
 import { reconcileIdentityVerification } from '@/lib/stripe/identity'
 import { onlineIdentityProvider } from '@/lib/identity/online-availability'
+import { showIdentityReturnConfirmingNotice } from '@/lib/identity/unavailable-notice'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { getViewer } from '@/lib/viewer'
@@ -66,8 +67,10 @@ export default async function ApplicationStatusPage({
   )
 
   const showSubmitBanner = params.submitted === '1'
-  const showIdentityReturnNotice =
-    params.identity === 'return' || params.identity === 'returned'
+  const showIdentityReturnNotice = showIdentityReturnConfirmingNotice({
+    identity: params.identity,
+    status: profile?.identity_verification_status,
+  })
 
   return (
     <>

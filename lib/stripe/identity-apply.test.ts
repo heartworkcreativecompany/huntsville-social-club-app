@@ -46,6 +46,7 @@ type ProfileRow = {
   verification_state: Record<string, string> | null
   identity_verification_last_error?: string | null
   identity_verification_provider?: string | null
+  identity_verification_event_at?: string | null
 }
 
 function session(input: {
@@ -397,6 +398,31 @@ describe('startMemberIdentityVerification', () => {
     expect(stripeState.create).toHaveBeenCalledOnce()
     expect(db.profile.identity_verification_session_id).toBe('vs_new')
     expect(db.profile.identity_verification_provider).toBe('stripe')
+  })
+
+  it('clears the stored event time when a new online session id is saved', async () => {
+    const db = profileDb({
+      id: USER_ID,
+      identity_verification_status: 'requires_input',
+      identity_verification_session_id: 'didit-session',
+      identity_verification_provider: 'didit',
+      identity_verification_event_at: '2026-12-18T12:00:00.000Z',
+      approval_gates: { identity_verified: 'needs_followup' },
+      verification_state: { id_verified: 'needs_followup' },
+    })
+
+    const result = await markIdentitySessionPending(
+      db.supabase,
+      USER_ID,
+      'vs_fresh',
+      'didit-session',
+      'stripe'
+    )
+
+    expect(result).toEqual({ ok: true })
+    expect(db.profile.identity_verification_session_id).toBe('vs_fresh')
+    expect(db.profile.identity_verification_event_at).toBeNull()
+    expect(db.updates[0]).toMatchObject({ identity_verification_event_at: null })
   })
 })
 

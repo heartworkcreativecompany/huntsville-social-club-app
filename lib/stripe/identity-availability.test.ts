@@ -31,7 +31,10 @@ import IdentityVerificationCard from '@/components/profile/identity-verification
 import { POST } from '@/app/api/stripe/identity/session/route'
 import { accountIdentityVerificationCard } from '@/lib/account-identity-verification'
 import { emptyApprovalGates } from '@/lib/membership-systems'
-import { IDENTITY_UNAVAILABLE_NOTICE } from '@/lib/identity/unavailable-notice'
+import {
+  IDENTITY_UNAVAILABLE_NOTICE,
+  showIdentityReturnConfirmingNotice,
+} from '@/lib/identity/unavailable-notice'
 import { isStripeIdentityEnabled } from '@/lib/stripe/identity-availability'
 
 const ORIGINAL = process.env.STRIPE_IDENTITY_ENABLED
@@ -280,9 +283,9 @@ describe('identity surfaces when Stripe Identity is on', () => {
     const messaging = readFileSync('lib/require-messaging.ts', 'utf8')
 
     expect(profile).toContain('onlineIdentityProvider={onlineIdentityProvider()}')
-    expect(profile).toContain("params.identity === 'returned'")
+    expect(profile).toContain('showIdentityReturnConfirmingNotice')
     expect(status).toContain("params.identity === 'return'")
-    expect(status).toContain("params.identity === 'returned'")
+    expect(status).toContain('showIdentityReturnConfirmingNotice')
     expect(status).toContain('onlineIdentityProvider={onlineIdentityProvider()}')
     expect(panel).toContain('onlineIdentityProvider={onlineIdentityProvider}')
     expect(route.indexOf('if (!isStripeIdentityEnabled())')).toBeLessThan(
@@ -323,5 +326,54 @@ describe('identity surfaces when Stripe Identity is on', () => {
     expect(applicant).toContain('our secure verification partner, Didit')
     expect(applicant).not.toContain(IDENTITY_UNAVAILABLE_NOTICE)
     expect(applicant).not.toContain('Stripe')
+  })
+
+  it('hides the confirming notice once verification is verified, needs input, or canceled', () => {
+    const profilePage = readFileSync('app/(club)/profile/page.tsx', 'utf8')
+    const statusPage = readFileSync('app/(club)/application/status/page.tsx', 'utf8')
+    expect(profilePage).toContain('showIdentityReturnConfirmingNotice')
+    expect(statusPage).toContain('showIdentityReturnConfirmingNotice')
+
+    for (const identity of ['return', 'returned'] as const) {
+      expect(
+        showIdentityReturnConfirmingNotice({ identity, status: 'pending' })
+      ).toBe(true)
+      expect(
+        showIdentityReturnConfirmingNotice({ identity, status: 'processing' })
+      ).toBe(true)
+      for (const status of ['verified', 'requires_input', 'canceled', 'not_started'] as const) {
+        expect(showIdentityReturnConfirmingNotice({ identity, status })).toBe(false)
+      }
+    }
+
+    const finals = [
+      { status: 'verified', accepted: 'verified' as const, profileLabel: 'Identity verified', applicantLabel: 'Verified' },
+      { status: 'requires_input', accepted: 'unverified' as const, profileLabel: 'Needs retry', applicantLabel: 'Needs retry' },
+      { status: 'canceled', accepted: 'unverified' as const, profileLabel: 'Canceled', applicantLabel: 'Canceled' },
+    ]
+    for (const finalStatus of finals) {
+      const profileHtml = cardHtml({
+        accepted: finalStatus.accepted,
+        stripeStatus: finalStatus.status,
+        onlineIdentityProvider: 'didit',
+        showIdentityReturnNotice: showIdentityReturnConfirmingNotice({
+          identity: 'returned',
+          status: finalStatus.status,
+        }),
+      })
+      expect(profileHtml).not.toContain('Thanks.')
+      expect(profileHtml).toContain(finalStatus.profileLabel)
+
+      const applicant = applicantHtml({
+        identityVerificationStatus: finalStatus.status,
+        onlineIdentityProvider: 'didit',
+        showIdentityReturnNotice: showIdentityReturnConfirmingNotice({
+          identity: 'return',
+          status: finalStatus.status,
+        }),
+      })
+      expect(applicant).not.toContain('Thanks.')
+      expect(applicant).toContain(finalStatus.applicantLabel)
+    }
   })
 })

@@ -30,6 +30,7 @@ import { accountMarketingPreferenceView } from '@/lib/email-marketing-preference
 import IdentityVerificationCard from '@/components/profile/identity-verification-card'
 import { accountIdentityVerificationCard } from '@/lib/account-identity-verification'
 import { onlineIdentityProvider } from '@/lib/identity/online-availability'
+import { showIdentityReturnConfirmingNotice } from '@/lib/identity/unavailable-notice'
 import ProfilePhoneVerificationCard from '@/components/profile/profile-phone-verification-card'
 import ProfileForm from '@/app/(club)/members/profile-form'
 import ProfileSection from '@/components/profile/profile-section'
@@ -205,13 +206,10 @@ export default async function YourProfilePage({ searchParams }: ProfilePageProps
     accepted: identityStatus,
     stripeStatus: profile?.identity_verification_status,
   })
-  const identityColumnStatus = profile?.identity_verification_status ?? null
-  const showIdentityReturnNotice =
-    params.identity === 'returned' &&
-    identityStatus !== 'verified' &&
-    identityColumnStatus !== 'verified' &&
-    identityColumnStatus !== 'requires_input' &&
-    identityColumnStatus !== 'canceled'
+  const showIdentityReturnNotice = showIdentityReturnConfirmingNotice({
+    identity: params.identity,
+    status: profile?.identity_verification_status,
+  })
   const hasRevisionHistory =
     parseProfileRevisionHistory(profile?.profile_revision_history).length > 0
 

@@ -4,4 +4,12 @@ export const IDENTITY_UNAVAILABLE_NOTICE =
 export const IDENTITY_RETURN_CONFIRMING_NOTICE =
   "Thanks. We're confirming your verification. This usually takes a minute."
 
+export function showIdentityReturnConfirmingNotice(input: {
+  identity: string | undefined
+  status: string | null | undefined
+}): boolean {
+  if (input.identity !== 'return' && input.identity !== 'returned') return false
+  return input.status === 'pending' || input.status === 'processing'
+}
+
 export type OnlineIdentityProvider = 'didit' | 'stripe'

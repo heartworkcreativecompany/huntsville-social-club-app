@@ -19,7 +19,7 @@ type IdentityClient = SupabaseClient<Database>
 
 export type DiditProfilePatch = IdentityProfilePatch & {
   identity_verification_provider: 'didit'
-  identity_verification_event_at: string
+  identity_verification_event_at?: string
 }
 
 const DIDIT_PATCH_KEYS = new Set<string>([
@@ -46,7 +46,7 @@ export function buildDiditProfilePatch(input: {
   existingGates: unknown
   existingVerification: unknown
   lastError: string | null
-  eventAt: string
+  eventAt: string | null
   now?: string
 }): DiditProfilePatch {
   const now = input.now ?? new Date().toISOString()
@@ -76,7 +76,9 @@ export function buildDiditProfilePatch(input: {
     verification_state,
     updated_at: now,
     identity_verification_provider: 'didit',
-    identity_verification_event_at: input.eventAt,
+  }
+  if (input.eventAt) {
+    patch.identity_verification_event_at = input.eventAt
   }
 
   for (const key of IDENTITY_FORBIDDEN_PROFILE_KEYS) {
@@ -114,8 +116,7 @@ function unixSecondsToIso(value: unknown): string | null {
 }
 
 function eventIsOlderThan(stored: string | null, eventAt: string | null): boolean {
-  if (!stored) return false
-  if (!eventAt) return true
+  if (!stored || !eventAt) return false
   return Date.parse(stored) > Date.parse(eventAt)
 }
 
@@ -176,7 +177,7 @@ export function decideDiditProfileWrite(input: {
       existingGates: input.profile.approval_gates,
       existingVerification: input.profile.verification_state,
       lastError: input.lastError,
-      eventAt: input.eventAt ?? input.now ?? new Date().toISOString(),
+      eventAt: input.eventAt,
       now: input.now,
     }),
   }
@@ -259,9 +260,11 @@ export async function applyDiditWebhook(
     .eq('id', event.vendorData)
     .eq('identity_verification_session_id', event.sessionId)
     .eq('identity_verification_provider', 'didit')
-    .or(
+  if (decision.patch.identity_verification_event_at) {
+    query = query.or(
       `identity_verification_event_at.is.null,identity_verification_event_at.lte."${decision.patch.identity_verification_event_at}"`
     )
+  }
   if (decision.patch.identity_verification_status !== 'verified') {
     query = query.neq('identity_verification_status', 'verified')
   }

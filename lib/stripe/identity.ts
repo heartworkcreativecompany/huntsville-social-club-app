@@ -444,6 +444,7 @@ export async function markIdentitySessionPending(
       identity_verification_status: 'pending',
       identity_verification_session_id: sessionId,
       identity_verification_last_error: null,
+      identity_verification_event_at: null,
       approval_gates: gates,
       verification_state,
       updated_at: new Date().toISOString(),

@@ -194,6 +194,7 @@ function event(overrides: Record<string, unknown> = {}) {
     session_id: 'sess-1',
     vendor_data: 'profile-1',
     status: 'Approved',
+    created_at: Math.floor(Date.parse('2026-12-18T18:00:00.000Z') / 1000),
     decision: {
       document_number: 'SECRET-ID',
       selfie_url: 'https://cdn.example/selfie.jpg',
@@ -365,18 +366,47 @@ describe('Didit webhook profile writes', () => {
         identity_verification_event_at: newer,
       }),
     })
-    await expect(
-      applyDiditWebhook(
-        fallback.admin as never,
-        event({
-          event_id: 'evt-timestamp',
-          status: 'Abandoned',
-          timestamp: Math.floor(Date.parse('2026-12-18T16:00:00.000Z') / 1000),
-        })
-      )
-    ).resolves.toBe('ignored')
+    const timestampOnly = event({
+      event_id: 'evt-timestamp',
+      status: 'Abandoned',
+      timestamp: Math.floor(Date.parse('2026-12-18T16:00:00.000Z') / 1000),
+    })
+    delete timestampOnly.created_at
+    await expect(applyDiditWebhook(fallback.admin as never, timestampOnly)).resolves.toBe(
+      'ignored'
+    )
     expect(fallback.state.profile?.identity_verification_status).toBe('processing')
     expect(fallback.state.updates).toEqual([])
+  })
+
+  it('applies an event with no time and does not overwrite the stored event time', async () => {
+    const stored = '2026-12-18T12:00:00.000Z'
+    const { admin, state } = memoryAdmin({
+      profile: profile({
+        identity_verification_status: 'pending',
+        identity_verification_event_at: stored,
+      }),
+    })
+    const untimed = event({ status: 'In Review', event_id: 'evt-notime' })
+    delete untimed.created_at
+
+    await expect(applyDiditWebhook(admin as never, untimed)).resolves.toBe('handled')
+    expect(state.profile?.identity_verification_status).toBe('processing')
+    expect(state.profile?.identity_verification_event_at).toBe(stored)
+    expect(state.updates[0]).not.toHaveProperty('identity_verification_event_at')
+
+    await expect(
+      applyDiditWebhook(
+        admin as never,
+        event({
+          event_id: 'evt-later',
+          status: 'Approved',
+          created_at: Math.floor(Date.parse('2026-12-18T13:00:00.000Z') / 1000),
+        })
+      )
+    ).resolves.toBe('handled')
+    expect(state.profile?.identity_verification_status).toBe('verified')
+    expect(state.profile?.identity_verification_event_at).toBe('2026-12-18T13:00:00.000Z')
   })
 
   it('ignores non-session events without recording them', async () => {

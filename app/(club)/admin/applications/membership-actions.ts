@@ -407,6 +407,7 @@ export async function resetIdentityVerification(applicantId: string) {
       identity_verified_at: null,
       identity_verification_last_error: null,
       identity_verification_provider: null,
+      identity_verification_event_at: null,
       approval_gates: gates,
       verification_state: verification,
       updated_at: new Date().toISOString(),
