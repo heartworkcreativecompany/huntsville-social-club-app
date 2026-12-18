@@ -23,9 +23,11 @@ type Profile = {
   admin_review_notes: string
 }
 
+const PROFILE_ID = '11111111-1111-4111-8111-111111111111'
+
 function profile(overrides: Partial<Profile> = {}): Profile {
   return {
-    id: 'profile-1',
+    id: PROFILE_ID,
     identity_verification_status: 'pending',
     identity_verification_session_id: 'sess-1',
     identity_verification_provider: 'didit',
@@ -192,7 +194,7 @@ function event(overrides: Record<string, unknown> = {}) {
     webhook_type: 'status.updated',
     event_id: 'evt-1',
     session_id: 'sess-1',
-    vendor_data: 'profile-1',
+    vendor_data: PROFILE_ID,
     status: 'Approved',
     created_at: Math.floor(Date.parse('2026-12-18T18:00:00.000Z') / 1000),
     decision: {
