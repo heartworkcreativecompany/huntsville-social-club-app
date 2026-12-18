@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import ApplicationStatusPanel from '@/components/application/application-status-panel'
 import PageHeader from '@/components/ui/page-header'
 import { syncEmailApprovalGateForUser } from '@/lib/approval-gate-sync'
+import { captureOperationalError } from '@/lib/capture-error'
 import { loadActiveInPersonIdentity } from '@/lib/identity-verification-admin'
 import { loadProfileForUser } from '@/lib/load-profile'
 import { parseApprovalGates } from '@/lib/membership-systems'
@@ -34,7 +35,11 @@ export default async function ApplicationStatusPage({
 
   const emailConfirmed = Boolean(user?.email_confirmed_at)
   if (emailConfirmed) {
-    await syncEmailApprovalGateForUser(supabase, viewer.userId, true)
+    try {
+      await syncEmailApprovalGateForUser(supabase, viewer.userId, true)
+    } catch {
+      captureOperationalError('email_approval_gate_sync', 'sync_failed')
+    }
   }
 
   let profile = viewer.profile
@@ -43,9 +48,10 @@ export default async function ApplicationStatusPage({
     params.identity === 'return' ||
     identityStatus === 'pending' ||
     identityStatus === 'processing'
-  if (shouldReconcileIdentity) {
+  const admin = createAdminClient()
+  if (shouldReconcileIdentity && admin) {
     try {
-      const reconciled = await reconcileIdentityVerification(viewer.userId, supabase)
+      const reconciled = await reconcileIdentityVerification(viewer.userId, admin)
       if (!reconciled.ok) {
         console.error('[identity] verification status refresh failed')
       }
@@ -62,7 +68,7 @@ export default async function ApplicationStatusPage({
     gates.email_verified = 'approved'
   }
   const inPersonIdentity = await loadActiveInPersonIdentity(
-    createAdminClient(),
+    admin,
     viewer.userId
   )
 

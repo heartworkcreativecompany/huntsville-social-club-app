@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   configured: true,
   start: vi.fn(),
   createClient: vi.fn(),
+  admin: { id: 'service-role' },
 }))
 
 vi.mock('@/lib/stripe/config', () => ({
@@ -26,6 +27,10 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: () => state.createClient(),
 }))
 
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => state.admin,
+}))
+
 import ApplicantVerificationProgress from '@/components/application/applicant-verification-progress'
 import IdentityVerificationCard from '@/components/profile/identity-verification-card'
 import { POST } from '@/app/api/stripe/identity/session/route'
@@ -38,6 +43,15 @@ import {
 import { isStripeIdentityEnabled } from '@/lib/stripe/identity-availability'
 
 const ORIGINAL = process.env.STRIPE_IDENTITY_ENABLED
+const DIDIT_ENV = [
+  'DIDIT_IDENTITY_ENABLED',
+  'DIDIT_API_KEY',
+  'DIDIT_WORKFLOW_ID',
+  'DIDIT_WEBHOOK_SECRET',
+] as const
+const ORIGINAL_DIDIT = Object.fromEntries(
+  DIDIT_ENV.map((name) => [name, process.env[name]])
+)
 
 afterEach(() => {
   state.configured = true
@@ -45,6 +59,11 @@ afterEach(() => {
   state.createClient.mockReset()
   if (ORIGINAL === undefined) delete process.env.STRIPE_IDENTITY_ENABLED
   else process.env.STRIPE_IDENTITY_ENABLED = ORIGINAL
+  for (const name of DIDIT_ENV) {
+    const value = ORIGINAL_DIDIT[name]
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
 })
 
 function signedInClient() {
@@ -214,6 +233,24 @@ describe('identity surfaces when Stripe Identity is off', () => {
     expect(state.createClient).not.toHaveBeenCalled()
     expect(state.start).not.toHaveBeenCalled()
   })
+
+  it('returns 503 when Didit is the online provider and does not start Stripe', async () => {
+    process.env.STRIPE_IDENTITY_ENABLED = 'true'
+    process.env.DIDIT_IDENTITY_ENABLED = 'true'
+    process.env.DIDIT_API_KEY = 'didit-key'
+    process.env.DIDIT_WORKFLOW_ID = 'wf-1'
+    process.env.DIDIT_WEBHOOK_SECRET = 'whsec'
+    state.createClient.mockRejectedValue(new Error('should not load the member'))
+    state.start.mockRejectedValue(new Error('should not create a session'))
+
+    const response = await POST()
+    expect(response.status).toBe(503)
+    await expect(response.json()).resolves.toEqual({
+      error: IDENTITY_UNAVAILABLE_NOTICE,
+    })
+    expect(state.createClient).not.toHaveBeenCalled()
+    expect(state.start).not.toHaveBeenCalled()
+  })
 })
 
 describe('identity surfaces when Stripe Identity is on', () => {
@@ -256,6 +293,12 @@ describe('identity surfaces when Stripe Identity is on', () => {
       url: 'https://verify.stripe.com/start/vs_123',
     })
     expect(state.start).toHaveBeenCalledOnce()
+    expect(state.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        supabase: state.admin,
+        userId: 'user-1',
+      })
+    )
 
     state.start.mockClear()
     state.configured = false
@@ -290,6 +333,9 @@ describe('identity surfaces when Stripe Identity is on', () => {
     expect(status).toContain("accepted: inPersonIdentity ? 'verified' : 'unverified'")
     expect(status).toContain('onlineIdentityProvider={onlineIdentityProvider()}')
     expect(panel).toContain('onlineIdentityProvider={onlineIdentityProvider}')
+    expect(route.indexOf("onlineIdentityProvider() !== 'stripe'")).toBeLessThan(
+      route.indexOf('startMemberIdentityVerification(')
+    )
     expect(route.indexOf('if (!isStripeIdentityEnabled())')).toBeLessThan(
       route.indexOf('startMemberIdentityVerification(')
     )

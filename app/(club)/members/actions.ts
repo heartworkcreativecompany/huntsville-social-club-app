@@ -152,7 +152,12 @@ export async function updateMemberProfile(input: {
     input.photos
   )
 
-  const { error } = await supabase
+  const admin = createAdminClient()
+  if (!admin) {
+    return { error: 'Could not submit your profile changes. Please try again.' }
+  }
+
+  const { error } = await admin
     .from('profiles')
     .update({
       profile_pending_revision: revision,
@@ -169,7 +174,6 @@ export async function updateMemberProfile(input: {
     return { error: error.message }
   }
 
-  const admin = createAdminClient()
   const nextPendingPhotos = photosChanged ? input.photos : undefined
   await cleanupProfilePhotoStorageSafe(admin, {
     userId: user.id,

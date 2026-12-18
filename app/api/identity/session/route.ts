@@ -95,7 +95,7 @@ export async function POST() {
     }
 
     const registration = await markIdentitySessionPending(
-      supabase,
+      admin,
       user.id,
       created.sessionId,
       profile.identity_verification_session_id,

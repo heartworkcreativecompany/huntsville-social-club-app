@@ -428,7 +428,12 @@ export async function upgradeMembershipTier(
     periodEnd
   )
 
-  const { error: updateError } = await supabase
+  const writer = createAdminClient()
+  if (!writer) {
+    throw new Error('Admin database client is unavailable.')
+  }
+
+  const { error: updateError } = await writer
     .from('profiles')
     .update({
       membership_billing: billing,

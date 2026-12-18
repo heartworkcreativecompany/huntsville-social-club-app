@@ -121,7 +121,7 @@ export async function approveProfileRevision(
     }
   )
 
-  const { error } = await auth.supabase
+  const { error } = await admin
     .from('profiles')
     .update({
       ...liveColumns,
@@ -234,7 +234,7 @@ export async function rejectProfileRevision(
     }
   )
 
-  const { error } = await auth.supabase
+  const { error } = await admin
     .from('profiles')
     .update({
       profile_pending_revision: null,

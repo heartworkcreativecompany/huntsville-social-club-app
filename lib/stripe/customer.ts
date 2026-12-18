@@ -3,6 +3,7 @@ import type Stripe from 'stripe'
 import type { Database } from '@/lib/database.types'
 import { MEMBER_PROFILES_VIEW } from '@/lib/member-profiles-view'
 import { getStripe } from '@/lib/stripe/config'
+import { createAdminClient } from '@/lib/supabase/admin'
 import {
   parseMembershipBilling,
   type MembershipBilling,
@@ -25,7 +26,7 @@ function isUnusableStripeCustomerError(error: unknown): boolean {
 }
 
 async function persistBillingCustomer(
-  supabase: SupabaseClient<Database>,
+  _supabase: SupabaseClient<Database>,
   userId: string,
   billing: MembershipBilling,
   customerId: string,
@@ -43,7 +44,12 @@ async function persistBillingCustomer(
       : {}),
   }
 
-  const { error } = await supabase
+  const writer = createAdminClient()
+  if (!writer) {
+    throw new Error('Admin database client is unavailable.')
+  }
+
+  const { error } = await writer
     .from('profiles')
     .update({
       membership_billing: nextBilling,
