@@ -45,6 +45,8 @@ type ProfileRow = {
   approval_gates: Record<string, string> | null
   verification_state: Record<string, string> | null
   identity_verification_last_error?: string | null
+  identity_verification_provider?: string | null
+  identity_verification_event_at?: string | null
 }
 
 function session(input: {
@@ -361,6 +363,95 @@ describe('startMemberIdentityVerification', () => {
     expect(stripeState.create).not.toHaveBeenCalled()
     expect(db.profile.identity_verification_status).toBe('verified')
     expectNoForbiddenKeys(db.updates[0]!)
+  })
+
+  it('creates a fresh Stripe session instead of retrieving a Didit session id', async () => {
+    stripeState.create.mockResolvedValue({
+      id: 'vs_new',
+      url: 'https://verify.example/new',
+      status: 'requires_input',
+    })
+    const db = profileDb({
+      id: USER_ID,
+      identity_verification_status: 'pending',
+      identity_verification_session_id: 'didit-session',
+      identity_verification_provider: 'didit',
+      approval_gates: { identity_verified: 'pending_review' },
+      verification_state: { id_verified: 'pending_review' },
+    })
+
+    const result = await startMemberIdentityVerification({
+      supabase: db.supabase,
+      userId: USER_ID,
+      email: 'applicant@example.com',
+      applicationStatus: 'submitted',
+      identityStatus: 'pending',
+      storedSessionId: 'didit-session',
+      storedProvider: 'didit',
+    })
+
+    expect(result).toMatchObject({
+      ok: true,
+      sessionId: 'vs_new',
+      url: 'https://verify.example/new',
+    })
+    expect(stripeState.create).toHaveBeenCalledOnce()
+    expect(db.profile.identity_verification_session_id).toBe('vs_new')
+    expect(db.profile.identity_verification_provider).toBe('stripe')
+  })
+
+  it('clears the stored event time when a new online session id is saved', async () => {
+    const db = profileDb({
+      id: USER_ID,
+      identity_verification_status: 'requires_input',
+      identity_verification_session_id: 'didit-session',
+      identity_verification_provider: 'didit',
+      identity_verification_event_at: '2026-12-18T12:00:00.000Z',
+      approval_gates: { identity_verified: 'needs_followup' },
+      verification_state: { id_verified: 'needs_followup' },
+    })
+
+    const result = await markIdentitySessionPending(
+      db.supabase,
+      USER_ID,
+      'vs_fresh',
+      'didit-session',
+      'stripe'
+    )
+
+    expect(result).toEqual({ ok: true })
+    expect(db.profile.identity_verification_session_id).toBe('vs_fresh')
+    expect(db.profile.identity_verification_event_at).toBeNull()
+    expect(db.updates[0]).toMatchObject({ identity_verification_event_at: null })
+  })
+
+  it('keeps the event time when the same Didit session id is registered again', async () => {
+    const db = profileDb({
+      id: USER_ID,
+      identity_verification_status: 'pending',
+      identity_verification_session_id: 'didit-session',
+      identity_verification_provider: 'didit',
+      identity_verification_event_at: '2026-12-18T12:00:00.000Z',
+      identity_verification_last_error: 'keep me',
+      approval_gates: { identity_verified: 'pending_review' },
+      verification_state: { id_verified: 'pending_review' },
+    })
+
+    const result = await markIdentitySessionPending(
+      db.supabase,
+      USER_ID,
+      'didit-session',
+      'didit-session',
+      'didit'
+    )
+
+    expect(result).toEqual({ ok: true })
+    expect(db.profile.identity_verification_session_id).toBe('didit-session')
+    expect(db.profile.identity_verification_status).toBe('pending')
+    expect(db.profile.identity_verification_event_at).toBe('2026-12-18T12:00:00.000Z')
+    expect(db.profile.identity_verification_last_error).toBe('keep me')
+    expect(db.updates[0]).not.toHaveProperty('identity_verification_event_at')
+    expect(db.updates[0]).not.toHaveProperty('identity_verification_last_error')
   })
 })
 
@@ -760,6 +851,7 @@ describe('identity status call sites', () => {
   it('checks the stored session before creating another one', () => {
     expect(sessionRoute).toContain('startMemberIdentityVerification')
     expect(sessionRoute).toContain('identity_verification_session_id')
+    expect(sessionRoute).toContain('storedProvider: profile.identity_verification_provider')
     expect(sessionRoute).not.toContain('verificationSessions.create')
   })
 

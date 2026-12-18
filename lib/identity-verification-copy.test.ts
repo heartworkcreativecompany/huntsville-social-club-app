@@ -12,10 +12,10 @@ import {
   IDENTITY_VERIFICATION_INTRO,
   IDENTITY_VERIFICATION_PURPOSE,
   IDENTITY_VERIFICATION_SAFETY,
+  DIDIT_PRIVACY_URL,
+  DIDIT_URL,
   PRIVACY_IDENTITY_PARAGRAPHS,
   STRIPE_IDENTITY_ENABLED_CHECKS,
-  STRIPE_IDENTITY_URL,
-  STRIPE_PRIVACY_URL,
 } from '@/lib/identity-verification-copy'
 import {
   HISTORICAL_INDUSTRY_OPTIONS,
@@ -43,7 +43,7 @@ describe('identity verification guidance', () => {
       gates: emptyApprovalGates(),
       emailConfirmed: true,
       identityVerificationStatus: 'not_started',
-      stripeIdentityEnabled: true,
+      onlineIdentityProvider: 'didit',
     })
   )
   const startAt = html.indexOf('Start verification')
@@ -58,7 +58,9 @@ describe('identity verification guidance', () => {
     expect(html).toContain(IDENTITY_VERIFICATION_PURPOSE)
     expect(html).toContain(IDENTITY_VERIFICATION_SAFETY)
     expect(html).toContain(`href="mailto:${SUPPORT_EMAIL}"`)
-    expect(html).toContain(`href="${STRIPE_IDENTITY_URL}"`)
+    expect(html).toContain(`href="${DIDIT_URL}"`)
+    expect(html).toContain('our secure verification partner, Didit')
+    expect(html).not.toContain('Stripe')
     expect(html).toContain('href="/privacy"')
     expect(html).toContain('href="/data-deletion"')
     expect(html).toContain('target="_blank"')
@@ -79,7 +81,8 @@ describe('identity verification guidance', () => {
     }
     expect(html).toContain('Availability of an alternative method may depend')
     expect(html).toContain('Data Deletion Request')
-    expect(html).toContain('privacy@stripe.com')
+    expect(html).toContain(`href="${DIDIT_PRIVACY_URL}"`)
+    expect(html).not.toContain('privacy@stripe.com')
     expect(html).not.toMatch(/manual appeal|automatically delete|we will approve/i)
     expect(html).not.toContain('<form')
   })
@@ -109,8 +112,15 @@ describe('identity verification guidance', () => {
     for (const paragraph of PRIVACY_IDENTITY_PARAGRAPHS) {
       expect(policy).toContain(paragraph)
     }
-    expect(policy).toContain(`href="${STRIPE_IDENTITY_URL}"`)
-    expect(policy).toContain(`href="${STRIPE_PRIVACY_URL}"`)
+    expect(policy).toContain(`href="${DIDIT_URL}"`)
+    expect(policy).toContain(`href="${DIDIT_PRIVACY_URL}"`)
+    expect(policy).toContain(
+      'New online identity checks are handled by our verification partner, Didit'
+    )
+    expect(policy).toContain('Stripe Identity')
+    expect(policy).toContain('href="https://stripe.com/identity"')
+    expect(policy).toContain('privacy@stripe.com')
+    expect(policy).toContain('Last updated: December 18, 2026')
     expect(policy).toContain('href="/data-deletion"')
     expect(policy).toContain(SUPPORT_EMAIL)
     expect(policy).not.toMatch(/address check|phone check|email check|id number check/i)

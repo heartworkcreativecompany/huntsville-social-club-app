@@ -41,7 +41,7 @@ describe('account identity verification card', () => {
     const html = renderToStaticMarkup(
       createElement(IdentityVerificationCard, {
         card,
-        stripeIdentityEnabled: true,
+        onlineIdentityProvider: 'stripe',
       })
     )
 
@@ -120,7 +120,7 @@ describe('account identity verification card', () => {
       createElement(IdentityVerificationCard, {
         card: retry,
         lastError: 'The document was unreadable.',
-        stripeIdentityEnabled: true,
+        onlineIdentityProvider: 'stripe',
       })
     )
     expect(retry).toMatchObject({
@@ -140,7 +140,7 @@ describe('account identity verification card', () => {
     const canceledHtml = renderToStaticMarkup(
       createElement(IdentityVerificationCard, {
         card: canceled,
-        stripeIdentityEnabled: true,
+        onlineIdentityProvider: 'stripe',
       })
     )
     expect(canceled.action).toBe('start')

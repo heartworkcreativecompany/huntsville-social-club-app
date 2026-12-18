@@ -46,6 +46,8 @@ export interface Database {
           identity_verification_session_id: string | null
           identity_verified_at: string | null
           identity_verification_last_error: string | null
+          identity_verification_provider: string | null
+          identity_verification_event_at: string | null
           application_status: string
           membership_intent: string | null
           application_draft: Json | null
@@ -135,6 +137,8 @@ export interface Database {
           identity_verification_session_id?: string | null
           identity_verified_at?: string | null
           identity_verification_last_error?: string | null
+          identity_verification_provider?: string | null
+          identity_verification_event_at?: string | null
           verification_state?: Json
           approval_gates?: Json
           locality_confirmation?: Json
@@ -215,6 +219,8 @@ export interface Database {
           identity_verification_session_id?: string | null
           identity_verified_at?: string | null
           identity_verification_last_error?: string | null
+          identity_verification_provider?: string | null
+          identity_verification_event_at?: string | null
           verification_state?: Json
           approval_gates?: Json
           locality_confirmation?: Json
@@ -607,6 +613,21 @@ export interface Database {
           admin_note?: string | null
           revoked_at?: string | null
           revoked_by?: string | null
+        }
+        Relationships: []
+      }
+      didit_webhook_events: {
+        Row: {
+          event_key: string
+          received_at: string
+        }
+        Insert: {
+          event_key: string
+          received_at?: string
+        }
+        Update: {
+          event_key?: string
+          received_at?: string
         }
         Relationships: []
       }

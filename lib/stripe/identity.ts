@@ -89,11 +89,12 @@ const IDENTITY_RECONCILE_STATUSES = new Set([
 const IDENTITY_WRITE_ATTEMPTS = 3
 
 const IDENTITY_PROFILE_SNAPSHOT_SELECT =
-  'identity_verification_status, identity_verification_session_id, approval_gates, verification_state'
+  'identity_verification_status, identity_verification_session_id, identity_verification_provider, approval_gates, verification_state'
 
 type IdentityProfileSnapshot = {
   identity_verification_status: string
   identity_verification_session_id: string | null
+  identity_verification_provider: string | null
   approval_gates: unknown
   verification_state: unknown
 }
@@ -253,7 +254,9 @@ export async function reconcileIdentityVerification(
 ): Promise<IdentityReconcileResult> {
   const { data: profile, error } = await supabase
     .from('profiles')
-    .select('identity_verification_status, identity_verification_session_id')
+    .select(
+      'identity_verification_status, identity_verification_session_id, identity_verification_provider'
+    )
     .eq('id', userId)
     .maybeSingle()
 
@@ -265,6 +268,9 @@ export async function reconcileIdentityVerification(
 
   const status = profile.identity_verification_status
   const sessionId = profile.identity_verification_session_id
+  if (profile.identity_verification_provider === 'didit') {
+    return { ok: true, outcome: 'unchanged' }
+  }
   if (!status || !IDENTITY_RECONCILE_STATUSES.has(status)) {
     return { ok: true, outcome: 'unchanged' }
   }
@@ -301,6 +307,8 @@ export async function startMemberIdentityVerification(input: {
   applicationStatus: string | null
   identityStatus: string | null
   storedSessionId: string | null
+  /** When this is didit, storedSessionId is not a Stripe session and must not be retrieved. */
+  storedProvider?: string | null
 }): Promise<
   | {
       ok: true
@@ -318,7 +326,8 @@ export async function startMemberIdentityVerification(input: {
     }
   }
 
-  if (input.storedSessionId) {
+  const replacingDiditSession = input.storedProvider === 'didit'
+  if (input.storedSessionId && !replacingDiditSession) {
     let existing: Stripe.Identity.VerificationSession
     try {
       existing = await getStripe().identity.verificationSessions.retrieve(
@@ -380,7 +389,8 @@ export async function startMemberIdentityVerification(input: {
     input.supabase,
     input.userId,
     session.sessionId,
-    input.storedSessionId
+    input.storedSessionId,
+    replacingDiditSession ? 'stripe' : undefined
   )
 
   if (!registration.ok) {
@@ -410,7 +420,8 @@ export async function markIdentitySessionPending(
   supabase: Supabase,
   userId: string,
   sessionId: string,
-  expectedSessionId: string | null
+  expectedSessionId: string | null,
+  provider?: 'stripe' | 'didit'
 ): Promise<IdentitySessionRegistration> {
   for (let attempt = 0; attempt < IDENTITY_WRITE_ATTEMPTS; attempt += 1) {
     const profile = await loadIdentityProfileSnapshot(supabase, userId)
@@ -430,14 +441,28 @@ export async function markIdentitySessionPending(
     )
     verification_state.id_verified = 'pending_review'
 
-    const matched = await compareAndSwapIdentityProfile(supabase, userId, profile, {
-      identity_verification_status: 'pending',
+    const sessionChanged = !sameSessionId(
+      profile.identity_verification_session_id,
+      sessionId
+    )
+    const providerChanged = provider != null && profile.identity_verification_provider !== provider
+    const replacesSession = sessionChanged || providerChanged
+    const patch: Database['public']['Tables']['profiles']['Update'] = {
       identity_verification_session_id: sessionId,
-      identity_verification_last_error: null,
       approval_gates: gates,
       verification_state,
       updated_at: new Date().toISOString(),
-    })
+      ...(provider ? { identity_verification_provider: provider } : {}),
+    }
+    if (replacesSession) {
+      patch.identity_verification_status = 'pending'
+      patch.identity_verification_last_error = null
+      patch.identity_verification_event_at = null
+    } else if (profile.identity_verification_status !== 'pending') {
+      patch.identity_verification_status = 'pending'
+    }
+
+    const matched = await compareAndSwapIdentityProfile(supabase, userId, profile, patch)
     if (matched) return { ok: true }
   }
 

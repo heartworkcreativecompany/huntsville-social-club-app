@@ -7,7 +7,8 @@ import { loadActiveInPersonIdentity } from '@/lib/identity-verification-admin'
 import { loadProfileForUser } from '@/lib/load-profile'
 import { parseApprovalGates } from '@/lib/membership-systems'
 import { reconcileIdentityVerification } from '@/lib/stripe/identity'
-import { isStripeIdentityEnabled } from '@/lib/stripe/identity-availability'
+import { onlineIdentityProvider } from '@/lib/identity/online-availability'
+import { showIdentityReturnConfirmingNotice } from '@/lib/identity/unavailable-notice'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { getViewer } from '@/lib/viewer'
@@ -66,7 +67,11 @@ export default async function ApplicationStatusPage({
   )
 
   const showSubmitBanner = params.submitted === '1'
-  const showIdentityReturnNotice = params.identity === 'return'
+  const showIdentityReturnNotice = showIdentityReturnConfirmingNotice({
+    identity: params.identity,
+    status: profile?.identity_verification_status,
+    accepted: inPersonIdentity ? 'verified' : 'unverified',
+  })
 
   return (
     <>
@@ -101,7 +106,7 @@ export default async function ApplicationStatusPage({
         inPersonIdentityVerified={Boolean(inPersonIdentity)}
         showSubmitBanner={showSubmitBanner}
         showIdentityReturnNotice={showIdentityReturnNotice}
-        stripeIdentityEnabled={isStripeIdentityEnabled()}
+        onlineIdentityProvider={onlineIdentityProvider()}
       />
     </>
   )

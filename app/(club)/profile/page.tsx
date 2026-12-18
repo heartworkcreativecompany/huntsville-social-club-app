@@ -29,7 +29,8 @@ import EmailMarketingPreferenceCard from '@/components/profile/email-marketing-p
 import { accountMarketingPreferenceView } from '@/lib/email-marketing-preference'
 import IdentityVerificationCard from '@/components/profile/identity-verification-card'
 import { accountIdentityVerificationCard } from '@/lib/account-identity-verification'
-import { isStripeIdentityEnabled } from '@/lib/stripe/identity-availability'
+import { onlineIdentityProvider } from '@/lib/identity/online-availability'
+import { showIdentityReturnConfirmingNotice } from '@/lib/identity/unavailable-notice'
 import ProfilePhoneVerificationCard from '@/components/profile/profile-phone-verification-card'
 import ProfileForm from '@/app/(club)/members/profile-form'
 import ProfileSection from '@/components/profile/profile-section'
@@ -52,7 +53,12 @@ import {
   profileRevisionStatusFromDb,
 } from '@/lib/profile-revision'
 
-export default async function YourProfilePage() {
+type ProfilePageProps = {
+  searchParams: Promise<{ identity?: string }>
+}
+
+export default async function YourProfilePage({ searchParams }: ProfilePageProps) {
+  const params = await searchParams
   const viewer = await getViewer()
 
   if (!viewer) {
@@ -199,6 +205,11 @@ export default async function YourProfilePage() {
   const identityCard = accountIdentityVerificationCard({
     accepted: identityStatus,
     stripeStatus: profile?.identity_verification_status,
+  })
+  const showIdentityReturnNotice = showIdentityReturnConfirmingNotice({
+    identity: params.identity,
+    status: profile?.identity_verification_status,
+    accepted: identityStatus,
   })
   const hasRevisionHistory =
     parseProfileRevisionHistory(profile?.profile_revision_history).length > 0
@@ -365,7 +376,8 @@ export default async function YourProfilePage() {
             <IdentityVerificationCard
               card={identityCard}
               lastError={profile?.identity_verification_last_error ?? null}
-              stripeIdentityEnabled={isStripeIdentityEnabled()}
+              onlineIdentityProvider={onlineIdentityProvider()}
+              showIdentityReturnNotice={showIdentityReturnNotice}
             />
           </ProfileSection>
 

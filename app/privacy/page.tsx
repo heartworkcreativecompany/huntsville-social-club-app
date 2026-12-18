@@ -1,6 +1,8 @@
 import Link from 'next/link'
 import LegalPageShell from '@/components/legal/legal-page-shell'
 import {
+  DIDIT_PRIVACY_URL,
+  DIDIT_URL,
   PRIVACY_IDENTITY_HEADING,
   PRIVACY_IDENTITY_PARAGRAPHS,
   STRIPE_IDENTITY_URL,
@@ -14,9 +16,10 @@ import {
 } from '@/lib/email-consent'
 import {
   PRIVACY_MOBILE_SECTION_TITLE,
-  PRIVACY_POLICY_LAST_UPDATED,
   privacyMobileSectionParagraphs,
 } from '@/lib/privacy-mobile-copy'
+
+const PRIVACY_PAGE_LAST_UPDATED = 'December 18, 2026'
 
 export default function PrivacyPage() {
   return (
@@ -85,14 +88,36 @@ export default function PrivacyPage() {
       <p>
         For more information, review{' '}
         <a
+          href={DIDIT_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="text-accent underline"
+        >
+          Didit
+        </a>{' '}
+        and{' '}
+        <a
+          href={DIDIT_PRIVACY_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="text-accent underline"
+        >
+          Didit’s Privacy Policy
+        </a>
+        .
+      </p>
+      <p>
+        Members who verified online before December 18, 2026 were verified
+        through{' '}
+        <a
           href={STRIPE_IDENTITY_URL}
           target="_blank"
           rel="noreferrer"
           className="text-accent underline"
         >
           Stripe Identity
-        </a>{' '}
-        and{' '}
+        </a>
+        , and Stripe may still hold that verification data. Review{' '}
         <a
           href={STRIPE_PRIVACY_URL}
           target="_blank"
@@ -133,7 +158,7 @@ export default function PrivacyPage() {
       </p>
 
       <p className="text-xs">
-        Last updated: {PRIVACY_POLICY_LAST_UPDATED}. Public policy URL:{' '}
+        Last updated: {PRIVACY_PAGE_LAST_UPDATED}. Public policy URL:{' '}
         <Link href="/privacy" className="text-accent underline">
           /privacy
         </Link>

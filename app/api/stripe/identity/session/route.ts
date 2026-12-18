@@ -2,10 +2,8 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { startMemberIdentityVerification } from '@/lib/stripe/identity'
 import { isStripeIdentityConfigured } from '@/lib/stripe/config'
-import {
-  isStripeIdentityEnabled,
-  STRIPE_IDENTITY_UNAVAILABLE_NOTICE,
-} from '@/lib/stripe/identity-availability'
+import { IDENTITY_UNAVAILABLE_NOTICE } from '@/lib/identity/unavailable-notice'
+import { isStripeIdentityEnabled } from '@/lib/stripe/identity-availability'
 
 export const runtime = 'nodejs'
 
@@ -21,7 +19,7 @@ export const runtime = 'nodejs'
 export async function POST() {
   if (!isStripeIdentityEnabled()) {
     return NextResponse.json(
-      { error: STRIPE_IDENTITY_UNAVAILABLE_NOTICE },
+      { error: IDENTITY_UNAVAILABLE_NOTICE },
       { status: 503 }
     )
   }
@@ -48,7 +46,7 @@ export async function POST() {
   const { data: profile } = await supabase
     .from('profiles')
     .select(
-      'application_status, identity_verification_status, identity_verification_session_id'
+      'application_status, identity_verification_status, identity_verification_session_id, identity_verification_provider'
     )
     .eq('id', user.id)
     .maybeSingle()
@@ -65,6 +63,7 @@ export async function POST() {
       applicationStatus: profile.application_status,
       identityStatus: profile.identity_verification_status,
       storedSessionId: profile.identity_verification_session_id,
+      storedProvider: profile.identity_verification_provider,
     })
 
     if (!result.ok) {

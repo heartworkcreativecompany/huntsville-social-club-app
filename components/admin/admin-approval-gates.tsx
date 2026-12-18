@@ -222,7 +222,7 @@ export default function AdminApprovalGates({
           onClick={() => {
             if (
               !window.confirm(
-                'Reset Stripe Identity verification for this applicant? They will need to verify again.'
+                'Reset identity verification for this applicant? They will need to verify again.'
               )
             ) {
               return
@@ -233,7 +233,7 @@ export default function AdminApprovalGates({
             )
           }}
         >
-          Reset Stripe Identity
+          Reset identity verification
         </button>
       </div>
 

@@ -20,7 +20,11 @@ import {
   IdentityVerificationIntro,
   IdentityVerificationPrepare,
 } from '@/components/application/identity-verification-guidance'
-import { STRIPE_IDENTITY_UNAVAILABLE_NOTICE } from '@/lib/stripe/identity-unavailable-notice'
+import {
+  IDENTITY_RETURN_CONFIRMING_NOTICE,
+  IDENTITY_UNAVAILABLE_NOTICE,
+  type OnlineIdentityProvider,
+} from '@/lib/identity/unavailable-notice'
 
 function identityCtaLabel(cta: 'start' | 'continue' | 'retry'): string {
   switch (cta) {
@@ -36,7 +40,8 @@ function identityCtaLabel(cta: 'start' | 'continue' | 'retry'): string {
 /**
  * Member-facing verification list on Application status.
  * Email: Supabase Auth confirmation. Phone: Supabase Auth SMS (SMS provider
- * configured in Supabase, e.g. Twilio). Identity: Stripe Identity sessions + webhooks.
+ * configured in Supabase, e.g. Twilio). Identity: Didit when enabled, otherwise
+ * the existing Stripe Identity route. In-person verification is separate.
  */
 export default function ApplicantVerificationProgress({
   gates,
@@ -49,7 +54,7 @@ export default function ApplicantVerificationProgress({
   authPhoneE164,
   inPersonIdentityVerified = false,
   showIdentityReturnNotice = false,
-  stripeIdentityEnabled = false,
+  onlineIdentityProvider = null,
 }: {
   gates: ApprovalGates
   email?: string | null
@@ -61,8 +66,8 @@ export default function ApplicantVerificationProgress({
   authPhoneE164?: string | null
   inPersonIdentityVerified?: boolean
   showIdentityReturnNotice?: boolean
-  /** Server-read STRIPE_IDENTITY_ENABLED. Off hides the Stripe session button. */
-  stripeIdentityEnabled?: boolean
+  /** Server-read online provider. Null hides the hosted-session button. */
+  onlineIdentityProvider?: OnlineIdentityProvider | null
 }) {
   const router = useRouter()
   const [phoneOpen, setPhoneOpen] = useState(false)
@@ -77,10 +82,16 @@ export default function ApplicantVerificationProgress({
     inPersonIdentityVerified
   )
 
+  const sessionPath =
+    onlineIdentityProvider === 'didit'
+      ? '/api/identity/session'
+      : '/api/stripe/identity/session'
+
   const startIdentity = () => {
+    if (!onlineIdentityProvider) return
     setIdentityError('')
     startTransition(async () => {
-      const response = await fetch('/api/stripe/identity/session', {
+      const response = await fetch(sessionPath, {
         method: 'POST',
       })
       const payload = (await response.json().catch(() => ({}))) as {
@@ -111,8 +122,7 @@ export default function ApplicantVerificationProgress({
 
       {showIdentityReturnNotice && !identityRow.approved ? (
         <p className="mt-3 text-sm text-muted-foreground">
-          Thanks — if verification is still processing, this page will update when
-          Stripe finishes. You can refresh in a moment.
+          {IDENTITY_RETURN_CONFIRMING_NOTICE}
         </p>
       ) : null}
 
@@ -145,9 +155,9 @@ export default function ApplicantVerificationProgress({
                   <p className="text-sm font-medium text-foreground">
                     {verificationRowTitle(gate.key, title)}
                   </p>
-                  {gateDescription(gate.key) ? (
+                  {gateDescription(gate.key, onlineIdentityProvider) ? (
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                      {gateDescription(gate.key)}
+                      {gateDescription(gate.key, onlineIdentityProvider)}
                     </p>
                   ) : null}
                 </div>
@@ -218,7 +228,7 @@ export default function ApplicantVerificationProgress({
 
               {isIdentity && !approved && identityRow.cta ? (
                 <div className="mt-3 grid gap-3">
-                  <IdentityVerificationIntro />
+                  <IdentityVerificationIntro provider={onlineIdentityProvider} />
                   <IdentityVerificationPrepare />
                   {identityVerificationStatus === 'requires_input' &&
                   identityVerificationLastError ? (
@@ -229,16 +239,17 @@ export default function ApplicantVerificationProgress({
                   {identityError ? (
                     <p className="min-w-0 text-sm break-words text-danger">{identityError}</p>
                   ) : null}
-                  {stripeIdentityEnabled ? null : (
+                  {onlineIdentityProvider ? null : (
                     <p className="text-sm leading-relaxed text-muted-foreground">
-                      {STRIPE_IDENTITY_UNAVAILABLE_NOTICE}
+                      {IDENTITY_UNAVAILABLE_NOTICE}
                     </p>
                   )}
                   <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                    {stripeIdentityEnabled ? (
+                    {onlineIdentityProvider ? (
                       <button
                         type="button"
                         className={`${buttonPrimaryClassName} ${mobileFullButtonClassName}`}
+                        data-identity-provider={onlineIdentityProvider}
                         disabled={isPending}
                         onClick={startIdentity}
                       >
@@ -256,7 +267,7 @@ export default function ApplicantVerificationProgress({
                       Refresh status
                     </button>
                   </div>
-                  <IdentityVerificationFaq />
+                  <IdentityVerificationFaq provider={onlineIdentityProvider} />
                 </div>
               ) : null}
 
@@ -287,7 +298,10 @@ function verificationRowTitle(
   }
 }
 
-function gateDescription(key: ApprovalGateKey): string {
+function gateDescription(
+  key: ApprovalGateKey,
+  provider: OnlineIdentityProvider | null
+): string {
   switch (key) {
     case 'email_verified':
       return ''
@@ -299,7 +313,9 @@ function gateDescription(key: ApprovalGateKey): string {
     case 'application_reviewed':
       return 'Membership team reviews your application.'
     case 'identity_verified':
-      return 'Optional for membership approval. Verify with Stripe, or the membership team can record an in-person check. You do not need to do both.'
+      return provider === 'didit'
+        ? 'Optional for membership approval. Verify with our secure verification partner, Didit, or the membership team can record an in-person check. You do not need to do both.'
+        : 'Optional for membership approval. Verify online, or the membership team can record an in-person check. You do not need to do both.'
     default:
       return ''
   }
