@@ -16,6 +16,12 @@ import { uploadEventCoverImage } from '@/lib/event-image-storage'
 import type { SponsorOption } from '@/lib/event-sponsors'
 import type { AssignedHost } from '@/lib/event-host-assignment'
 import EventRsvpQuestionFields from '@/components/events/event-rsvp-question-fields'
+import {
+  TICKET_PAYMENTS_HELP,
+  TICKET_PAYMENTS_LABEL,
+  TICKET_PAYMENTS_SQUARE_LABEL,
+  TICKET_PAYMENTS_STRIPE_LABEL,
+} from '@/lib/event-payment-provider'
 
 type EventFormProps = {
   /** Admin/host can create all types and choose publish status. */
@@ -27,6 +33,8 @@ type EventFormProps = {
   canCreateStandardOnly?: boolean
   /** Signed-in creator. A cleared primary host displays and saves as this member. */
   creator?: AssignedHost | null
+  /** Only admins may choose Square for community event tickets. */
+  canManageTicketPayments?: boolean
 }
 
 export default function EventForm({
@@ -35,6 +43,7 @@ export default function EventForm({
   availableSponsors: initialSponsors = [],
   canCreateStandardOnly = false,
   creator = null,
+  canManageTicketPayments = false,
 }: EventFormProps) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
@@ -58,6 +67,7 @@ export default function EventForm({
   const [rsvpQuestion, setRsvpQuestion] = useState('')
   const [rsvpQuestionRequired, setRsvpQuestionRequired] = useState(false)
   const [listedPublicly, setListedPublicly] = useState(false)
+  const [paymentProvider, setPaymentProvider] = useState('stripe')
   const [availableSponsors, setAvailableSponsors] =
     useState<SponsorOption[]>(initialSponsors)
   const [selectedSponsorIds, setSelectedSponsorIds] = useState<string[]>([])
@@ -113,6 +123,7 @@ export default function EventForm({
             }
           : {}),
         ...(canManageSponsors ? { sponsorIds: selectedSponsorIds } : {}),
+        ...(canManageTicketPayments ? { paymentProvider } : {}),
         ...(canManageSponsors && (primaryHost || additionalHosts.length > 0)
           ? {
               ...(primaryHost ? { primaryHostId: primaryHost.id } : {}),
@@ -138,6 +149,7 @@ export default function EventForm({
       setRsvpQuestion('')
       setRsvpQuestionRequired(false)
       setListedPublicly(false)
+      setPaymentProvider('stripe')
       clearCoverImage()
       setSelectedSponsorIds([])
       setEventType('standard_event')
@@ -371,6 +383,23 @@ export default function EventForm({
               Leave RSVP windows empty to keep registration open for all eligible
               members. Entitlement rules are unchanged by these fields.
             </p>
+            {canManageTicketPayments ? (
+              <label className="grid gap-1 text-sm">
+                <span className="text-muted-foreground">{TICKET_PAYMENTS_LABEL}</span>
+                <select
+                  value={paymentProvider}
+                  onChange={(e) => setPaymentProvider(e.target.value)}
+                  className={inputClassName}
+                  aria-label={TICKET_PAYMENTS_LABEL}
+                >
+                  <option value="stripe">{TICKET_PAYMENTS_STRIPE_LABEL}</option>
+                  <option value="square">{TICKET_PAYMENTS_SQUARE_LABEL}</option>
+                </select>
+                <span className="text-xs text-muted-foreground">
+                  {TICKET_PAYMENTS_HELP}
+                </span>
+              </label>
+            ) : null}
           </div>
         ) : null}
 

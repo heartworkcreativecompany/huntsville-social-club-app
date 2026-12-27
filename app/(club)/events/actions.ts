@@ -37,6 +37,12 @@ import {
   loadHostCandidates,
   updateEventWithHosts,
 } from '@/lib/event-host-store'
+import {
+  isMissingPaymentProviderColumnError,
+  parseAdminEventPaymentProvider,
+} from '@/lib/event-payment-provider'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { deactivatePendingSquareCheckouts } from '@/lib/square/guest-hold-expiry'
 
 const EVENT_TYPES = new Set([
   'standard_event',
@@ -202,7 +208,68 @@ function stripUnknownEventWriteColumns<T extends Record<string, unknown>>(
   ) {
     return omitRsvpQuestionFields(payload) as T
   }
+  if (
+    isMissingPaymentProviderColumnError(error) &&
+    'payment_provider' in payload
+  ) {
+    const rest = { ...payload }
+    delete rest.payment_provider
+    return rest
+  }
   return null
+}
+
+async function persistAdminPaymentProvider(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  eventId: string,
+  paymentProvider: unknown
+): Promise<{ error?: string }> {
+  const parsed = parseAdminEventPaymentProvider(paymentProvider)
+  if ('error' in parsed) return parsed
+  const { error } = await supabase
+    .from('events')
+    .update({ payment_provider: parsed.provider })
+    .eq('id', eventId)
+  if (error && !isMissingPaymentProviderColumnError(error)) {
+    return { error: getEventWriteErrorMessage(error) }
+  }
+  return {}
+}
+
+async function deactivateSquareCheckoutsAfterEventSave(input: {
+  existing: {
+    id: string
+    fee_cents?: number | null
+    payment_provider?: string | null
+    status: string
+  }
+  canManageTypeAndFee: boolean
+  feePatch: Record<string, number | string | null>
+  paymentProvider?: 'stripe' | 'square'
+  status: string
+  eventId?: string
+}): Promise<{ error?: string }> {
+  const eventId = input.eventId ?? input.existing.id
+  const nextFee =
+    input.canManageTypeAndFee && 'fee_cents' in input.feePatch
+      ? (input.feePatch.fee_cents ?? null)
+      : input.existing.fee_cents
+  const feeChanged =
+    input.canManageTypeAndFee && nextFee !== (input.existing.fee_cents ?? null)
+  const providerChanged =
+    Boolean(input.paymentProvider) &&
+    input.paymentProvider !== (input.existing.payment_provider ?? 'stripe')
+  const cancelledNow =
+    input.canManageTypeAndFee &&
+    input.status === 'cancelled' &&
+    input.existing.status !== 'cancelled'
+  if (!feeChanged && !providerChanged && !cancelledNow) return {}
+
+  const admin = createAdminClient()
+  if (!admin) {
+    return { error: 'Could not deactivate pending Square checkouts.' }
+  }
+  return deactivatePendingSquareCheckouts(admin, { eventId })
 }
 
 export async function createEvent(input: {
@@ -222,6 +289,7 @@ export async function createEvent(input: {
   rsvpQuestion?: string
   rsvpQuestionRequired?: boolean
   listedPublicly?: boolean
+  paymentProvider?: string
   primaryHostId?: string
   additionalHostIds?: string[]
 }) {
@@ -234,6 +302,9 @@ export async function createEvent(input: {
   }
   if (hostAssignmentSubmitted(input) && viewer.role !== 'admin') {
     return { error: 'You do not have permission to assign event hosts.' }
+  }
+  if (input.paymentProvider != null && viewer.role !== 'admin') {
+    return { error: 'Only admins can set ticket payments.' }
   }
 
   const privileged = isPrivilegedEventManager(viewer.role)
@@ -282,6 +353,7 @@ export async function createEvent(input: {
   let feeCents: number | null = null
   let priorityIso: string | null = null
   let generalIso: string | null = null
+  let paymentProvider: 'stripe' | 'square' = 'stripe'
 
   if (privileged) {
     const requestedType = input.eventType?.trim() || 'standard_event'
@@ -306,6 +378,12 @@ export async function createEvent(input: {
           error instanceof Error ? error.message : 'Invalid fee or RSVP window.',
       }
     }
+  }
+
+  if (viewer.role === 'admin') {
+    const parsedProvider = parseAdminEventPaymentProvider(input.paymentProvider)
+    if ('error' in parsedProvider) return { error: parsedProvider.error }
+    paymentProvider = parsedProvider.provider
   }
 
   const sponsorshipEligible = isSponsorshipEligibleEventType(eventType)
@@ -347,6 +425,11 @@ export async function createEvent(input: {
           general_rsvp_opens_at: generalIso,
         }
       : {}),
+    ...(viewer.role === 'admin'
+      ? {
+          payment_provider: paymentProvider,
+        }
+      : {}),
   }
 
   let newEvent: { id: string } | null = null
@@ -378,6 +461,16 @@ export async function createEvent(input: {
     })
     if ('error' in created) return { error: created.error }
     newEvent = { id: created.eventId }
+    if (viewer.role === 'admin') {
+      const savedProvider = await persistAdminPaymentProvider(
+        supabase,
+        created.eventId,
+        paymentProvider
+      )
+      if (savedProvider.error) {
+        return { error: savedProvider.error, eventId: created.eventId }
+      }
+    }
   } else {
     let insertAttempt: Record<string, unknown> = insertPayload
     const inserted = await supabase
@@ -476,6 +569,7 @@ export async function updateEvent(input: {
   rsvpQuestion?: string
   rsvpQuestionRequired?: boolean
   listedPublicly?: boolean
+  paymentProvider?: string
   primaryHostId?: string
   additionalHostIds?: string[]
 }) {
@@ -483,13 +577,32 @@ export async function updateEvent(input: {
   if (!viewer) {
     return { error: 'You must be signed in.' }
   }
+  if (input.paymentProvider != null && viewer.role !== 'admin') {
+    return { error: 'Only admins can set ticket payments.' }
+  }
 
   const supabase = await createClient()
-  const { data: existing, error: loadError } = await supabase
+  const withProvider = await supabase
     .from('events')
-    .select('id, owner_id, event_type, status, visibility')
+    .select(
+      'id, owner_id, event_type, status, visibility, fee_cents, payment_provider'
+    )
     .eq('id', input.eventId)
     .single()
+
+  let existing = withProvider.data
+  let loadError = withProvider.error
+  if (loadError && isMissingPaymentProviderColumnError(loadError)) {
+    const fallback = await supabase
+      .from('events')
+      .select('id, owner_id, event_type, status, visibility, fee_cents')
+      .eq('id', input.eventId)
+      .single()
+    existing = fallback.data
+      ? { ...fallback.data, payment_provider: 'stripe' }
+      : null
+    loadError = fallback.error
+  }
 
   if (loadError || !existing) {
     return { error: loadError?.message ?? 'Event not found.' }
@@ -556,6 +669,7 @@ export async function updateEvent(input: {
   let eventType = existing.event_type ?? 'standard_event'
   let status = existing.status
   let feePatch: Record<string, number | string | null> = {}
+  let paymentProvider: 'stripe' | 'square' | undefined
 
   if (canManageTypeAndFee) {
     const requestedType = input.eventType?.trim() || eventType
@@ -588,6 +702,12 @@ export async function updateEvent(input: {
           error instanceof Error ? error.message : 'Invalid fee or RSVP window.',
       }
     }
+
+    if (input.paymentProvider !== undefined) {
+      const parsedProvider = parseAdminEventPaymentProvider(input.paymentProvider)
+      if ('error' in parsedProvider) return { error: parsedProvider.error }
+      paymentProvider = parsedProvider.provider
+    }
   }
 
   const sponsorshipEligible = isSponsorshipEligibleEventType(eventType)
@@ -615,6 +735,7 @@ export async function updateEvent(input: {
           status,
           sponsorship_eligible: sponsorshipEligible,
           ...feePatch,
+          ...(paymentProvider ? { payment_provider: paymentProvider } : {}),
         }
       : {}),
   }
@@ -650,6 +771,25 @@ export async function updateEvent(input: {
       additionalHostIds: hostPlan.additionalHostIds,
     })
     if (saved.error) return { error: saved.error }
+    if (isAdmin && input.paymentProvider !== undefined) {
+      const savedProvider = await persistAdminPaymentProvider(
+        supabase,
+        input.eventId,
+        input.paymentProvider
+      )
+      if (savedProvider.error) {
+        const deactivated = await deactivateSquareCheckoutsAfterEventSave({
+          existing,
+          canManageTypeAndFee,
+          feePatch,
+          paymentProvider,
+          status,
+          eventId: input.eventId,
+        })
+        if (deactivated.error) return { error: deactivated.error }
+        return { error: savedProvider.error }
+      }
+    }
   } else {
     let updateAttempt: Record<string, unknown> = updatePayload
     let { error } = await supabase
@@ -676,6 +816,16 @@ export async function updateEvent(input: {
       }
     }
   }
+
+  const deactivated = await deactivateSquareCheckoutsAfterEventSave({
+    existing,
+    canManageTypeAndFee,
+    feePatch,
+    paymentProvider,
+    status,
+    eventId: input.eventId,
+  })
+  if (deactivated.error) return { error: deactivated.error }
 
   if (isAdmin && input.sponsorIds !== undefined) {
     const sponsorResult = await replaceEventSponsors(supabase, {

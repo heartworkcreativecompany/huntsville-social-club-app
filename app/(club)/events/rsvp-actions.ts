@@ -27,7 +27,7 @@ import {
   shouldUseEventFeeCheckout,
 } from '@/lib/event-rsvp-going'
 import type { MembershipPerksSnapshot } from '@/lib/event-rsvp-window'
-import { createEventFeeCheckoutSession } from '@/lib/stripe/event-fee-checkout'
+import { startMemberEventTicketCheckout } from '@/lib/square/event-ticket-checkout'
 import { getViewer } from '@/lib/viewer'
 import {
   EVENT_RSVP_QUESTION_SELECT_FIELDS,
@@ -378,7 +378,7 @@ export async function updateEventRsvp(input: {
             plan: paidCheckoutPendingAnswerPlan(answerWrite),
           }),
         createCheckout: () =>
-          createEventFeeCheckoutSession({
+          startMemberEventTicketCheckout({
             supabase,
             eventId: input.eventId,
             eventTitle: eventRow.title?.trim() || 'Event registration',
@@ -421,7 +421,12 @@ export async function updateEventRsvp(input: {
         creditDelta: 0,
         metadata: {
           payment_status: 'pending',
-          stripe_checkout_session_id: checkout.sessionId,
+          ...(checkout.provider === 'square'
+            ? {
+                payment_provider: 'square',
+                square_checkout_id: checkout.sessionId,
+              }
+            : { stripe_checkout_session_id: checkout.sessionId }),
           fee_cents: feeCents,
           product_tier: entitlements.productTier,
           decision_method: decision.allowed ? decision.method : null,

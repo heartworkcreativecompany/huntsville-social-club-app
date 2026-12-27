@@ -10,6 +10,8 @@ import AdminSponsorshipApproveButton from '@/components/admin/admin-sponsorship-
 import EventTypeBadge from '@/components/events/event-type-badge'
 import { EVENT_SPONSORSHIP_AMOUNT_CENTS, EVENT_SPONSORSHIP_PRICE_LABEL } from '@/lib/membership-tier-config'
 import { formatEventDate } from '@/lib/event-labels'
+import { createAdminClient } from '@/lib/supabase/admin'
+import AdminSquareCheckoutReview from '@/components/admin/admin-square-checkout-review'
 
 export default async function AdminEventsPage() {
   const viewer = await getViewer()
@@ -32,6 +34,56 @@ export default async function AdminEventsPage() {
     .in('status', ['paid', 'approved', 'claimed'])
     .order('created_at', { ascending: false })
     .limit(40)
+
+  const admin = createAdminClient()
+  const reviewRows: {
+    id: string
+    eventTitle: string
+    eventStartsAt: string | null
+    buyerKind: string
+    expectedAmountCents: number
+    squareOrderId: string
+    createdAt: string
+  }[] = []
+  if (admin) {
+    const { data: needsReview } = await admin
+      .from('square_event_checkouts')
+      .select(
+        'id, buyer_kind, expected_amount_cents, square_order_id, created_at, event_id'
+      )
+      .eq('status', 'needs_review')
+      .order('created_at', { ascending: false })
+      .limit(40)
+
+    const eventIds = [
+      ...new Set(
+        (needsReview ?? [])
+          .map((row) => row.event_id)
+          .filter((eventId): eventId is string => Boolean(eventId))
+      ),
+    ]
+    const { data: reviewEvents } = eventIds.length
+      ? await admin
+          .from('events')
+          .select('id, title, starts_at')
+          .in('id', eventIds)
+      : { data: [] as { id: string; title: string; starts_at: string }[] }
+    const eventsById = new Map(
+      (reviewEvents ?? []).map((event) => [event.id, event])
+    )
+    for (const row of needsReview ?? []) {
+      const event = row.event_id ? eventsById.get(row.event_id) : undefined
+      reviewRows.push({
+        id: row.id,
+        eventTitle: event?.title ?? 'Deleted event',
+        eventStartsAt: event?.starts_at ?? null,
+        buyerKind: row.buyer_kind,
+        expectedAmountCents: row.expected_amount_cents,
+        squareOrderId: row.square_order_id ?? 'No Square order yet',
+        createdAt: row.created_at,
+      })
+    }
+  }
 
   return (
     <>
@@ -83,6 +135,8 @@ export default async function AdminEventsPage() {
           </div>
         )}
       </section>
+
+      <AdminSquareCheckoutReview rows={reviewRows} />
 
       <section>
         <h2 className="text-display mb-4 text-xl font-medium">Sponsorships</h2>

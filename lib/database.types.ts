@@ -1007,6 +1007,7 @@ export interface Database {
           rsvp_question_required: boolean
           listed_publicly: boolean
           primary_host_id: string | null
+          payment_provider: string
           created_at: string
           updated_at: string
         }
@@ -1031,6 +1032,7 @@ export interface Database {
           rsvp_question_required?: boolean
           listed_publicly?: boolean
           primary_host_id?: string | null
+          payment_provider?: string
           created_at?: string
           updated_at?: string
         }
@@ -1055,6 +1057,7 @@ export interface Database {
           rsvp_question_required?: boolean
           listed_publicly?: boolean
           primary_host_id?: string | null
+          payment_provider?: string
           created_at?: string
           updated_at?: string
         }
@@ -1585,6 +1588,90 @@ export interface Database {
           event_id?: string
           event_type?: string
           processed_at?: string
+        }
+        Relationships: []
+      }
+      square_webhook_events: {
+        Row: {
+          event_id: string
+          event_type: string
+          processed_at: string
+        }
+        Insert: {
+          event_id: string
+          event_type: string
+          processed_at?: string
+        }
+        Update: {
+          event_id?: string
+          event_type?: string
+          processed_at?: string
+        }
+        Relationships: []
+      }
+      square_event_checkouts: {
+        Row: {
+          id: string
+          square_order_id: string | null
+          square_payment_link_id: string | null
+          square_payment_id: string | null
+          buyer_kind: string
+          event_id: string | null
+          user_id: string | null
+          guest_registration_id: string | null
+          expected_amount_cents: number
+          currency: string
+          location_id: string
+          checkout_url: string | null
+          idempotency_key: string
+          status: string
+          expires_at: string | null
+          paid_at: string | null
+          payment_link_deleted_at: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          square_order_id?: string | null
+          square_payment_link_id?: string | null
+          square_payment_id?: string | null
+          buyer_kind: string
+          event_id?: string | null
+          user_id?: string | null
+          guest_registration_id?: string | null
+          expected_amount_cents: number
+          currency?: string
+          location_id: string
+          checkout_url?: string | null
+          idempotency_key: string
+          status?: string
+          expires_at?: string | null
+          paid_at?: string | null
+          payment_link_deleted_at?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          square_order_id?: string | null
+          square_payment_link_id?: string | null
+          square_payment_id?: string | null
+          buyer_kind?: string
+          event_id?: string | null
+          user_id?: string | null
+          guest_registration_id?: string | null
+          expected_amount_cents?: number
+          currency?: string
+          location_id?: string
+          checkout_url?: string | null
+          idempotency_key?: string
+          status?: string
+          expires_at?: string | null
+          paid_at?: string | null
+          payment_link_deleted_at?: string | null
+          created_at?: string
+          updated_at?: string
         }
         Relationships: []
       }

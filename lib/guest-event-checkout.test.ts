@@ -67,6 +67,20 @@ vi.mock('@/lib/supabase/admin', () => ({
           }),
         }
       }
+      if (table === 'square_event_checkouts') {
+        const empty = {
+          eq: () => empty,
+          lte: () => empty,
+          in: () => empty,
+          is: () => empty,
+          then: (
+            resolve: (value: { data: never[]; error: null }) => unknown
+          ) => resolve({ data: [], error: null }),
+        }
+        return {
+          select: () => empty,
+        }
+      }
       if (table === 'guest_event_registrations') {
         return {
           update: (payload: Record<string, unknown>) => ({
@@ -360,6 +374,7 @@ describe('startGuestEventCheckout', () => {
     const allowed = new Set([
       resolve(process.cwd(), 'lib/guest-event-checkout.ts'),
       resolve(process.cwd(), 'lib/guest-event-checkout.test.ts'),
+      resolve(process.cwd(), 'lib/square/guest-checkout-square.test.ts'),
       form,
     ])
     const offenders: string[] = []
