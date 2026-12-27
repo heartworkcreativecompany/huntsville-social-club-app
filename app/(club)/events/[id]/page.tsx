@@ -202,6 +202,17 @@ export default async function EventDetailPage({ params }: PageProps) {
   }
 
   const userRole = viewer.role
+  let paymentProvider = 'stripe'
+  if (userRole === 'admin') {
+    const providerRow = await supabase
+      .from('events')
+      .select('payment_provider')
+      .eq('id', event.id)
+      .maybeSingle()
+    if (!providerRow.error && providerRow.data?.payment_provider === 'square') {
+      paymentProvider = 'square'
+    }
+  }
   const profileNames = userRole === 'admin' ? MEMBER_PROFILES_VIEW : MEMBER_DIRECTORY_PROFILES
   const hostMap = await loadEventHostMap(supabase, [
     { id: event.id, owner_id: event.owner_id },
@@ -784,6 +795,7 @@ export default async function EventDetailPage({ params }: PageProps) {
               initialRsvpQuestion={event.rsvp_question}
               initialRsvpQuestionRequired={event.rsvp_question_required}
               initialListedPublicly={event.listed_publicly === true}
+              initialPaymentProvider={paymentProvider}
               initialSponsorIds={eventSponsors.map((sponsor) => sponsor.id)}
               availableSponsors={availableSponsors}
               isAdminEditor={userRole === 'admin'}

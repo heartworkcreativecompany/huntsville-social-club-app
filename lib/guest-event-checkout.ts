@@ -5,6 +5,13 @@ import { MARKETING_HOST, marketingOrigin } from '@/lib/hostnames'
 import { GUEST_EVENT_FEE_CHECKOUT_TYPE } from '@/lib/guest-event-fee'
 import { getStripe, isStripeConfigured } from '@/lib/stripe/config'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { isMissingPaymentProviderColumnError } from '@/lib/event-payment-provider'
+import { shouldUseSquareEventCheckout } from '@/lib/square/config'
+import { createGuestSquareEventCheckout } from '@/lib/square/event-ticket-checkout'
+import {
+  expireEndedSquareGuestHolds,
+  releaseSquareGuestCheckout,
+} from '@/lib/square/guest-hold-expiry'
 
 const HOLD_MINUTES = 30
 const CANONICAL_MARKETING_ORIGIN = 'https://huntsvillesocialclub.com'
@@ -126,18 +133,35 @@ export async function startGuestEventCheckout(input: {
   })
   if ('error' in validated) return validated
 
-  if (!isStripeConfigured()) return { error: 'error' }
-
   const admin = createAdminClient()
   if (!admin) return { error: 'error' }
 
-  const { data: event, error: eventError } = await admin
+  await expireEndedSquareGuestHolds(admin, validated.eventId)
+
+  const withProvider = await admin
     .from('events')
-    .select('id, title, rsvp_question_required')
+    .select('id, title, rsvp_question_required, payment_provider')
     .eq('id', validated.eventId)
     .maybeSingle()
 
+  let event = withProvider.data
+  let eventError = withProvider.error
+  if (eventError && isMissingPaymentProviderColumnError(eventError)) {
+    const fallback = await admin
+      .from('events')
+      .select('id, title, rsvp_question_required')
+      .eq('id', validated.eventId)
+      .maybeSingle()
+    event = fallback.data
+      ? { ...fallback.data, payment_provider: 'stripe' }
+      : null
+    eventError = fallback.error
+  }
+
   if (eventError || !event) return { error: 'not_available' }
+
+  const useSquare = shouldUseSquareEventCheckout(event.payment_provider)
+  if (!useSquare && !isStripeConfigured()) return { error: 'error' }
 
   if (event.rsvp_question_required && !validated.rsvpAnswer) {
     return { error: 'invalid_input' }
@@ -179,8 +203,26 @@ export async function startGuestEventCheckout(input: {
     return { error: 'error' }
   }
 
-  const origin = guestCheckoutOrigin()
   const title = event.title?.trim() || 'Event registration'
+
+  if (useSquare) {
+    const squareCheckout = await createGuestSquareEventCheckout({
+      eventId: validated.eventId,
+      registrationId,
+      amountCents,
+      title,
+      email: validated.email,
+    })
+    if ('error' in squareCheckout) {
+      await releaseSquareGuestCheckout(admin, registrationId)
+      await releaseGuestHold(admin, registrationId)
+      console.error('[guest_event_checkout] checkout_failed')
+      return { error: 'error' }
+    }
+    return { url: squareCheckout.url }
+  }
+
+  const origin = guestCheckoutOrigin()
   const expiresAt = Math.floor(Date.now() / 1000) + HOLD_MINUTES * 60
   const metadata: Record<string, string> = {
     checkout_type: GUEST_EVENT_FEE_CHECKOUT_TYPE,

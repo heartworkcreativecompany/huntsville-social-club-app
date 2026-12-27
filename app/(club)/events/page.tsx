@@ -262,6 +262,7 @@ export default async function EventsPage() {
             canManageSponsors={canManageSponsors}
             availableSponsors={availableSponsors}
             canCreateStandardOnly={!isAdminCreator}
+            canManageTicketPayments={userRole === 'admin'}
             creator={
               canManageSponsors
                 ? {

@@ -1,7 +1,7 @@
 import type { PersistPaidCheckoutPendingAnswerResult } from '@/lib/event-rsvp-pending-answer'
 
 export type PaidCheckoutSessionResult =
-  | { url: string; sessionId: string }
+  | { url: string; sessionId: string; provider?: 'stripe' | 'square' }
   | { error: string }
 
 /**

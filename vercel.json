@@ -15,6 +15,10 @@
     {
       "path": "/api/cron/complimentary-entitlement-cycles",
       "schedule": "0 12 * * *"
+    },
+    {
+      "path": "/api/cron/square-guest-hold-expiry",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

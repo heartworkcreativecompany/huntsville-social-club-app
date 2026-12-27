@@ -37,6 +37,10 @@ import {
   loadHostCandidates,
   updateEventWithHosts,
 } from '@/lib/event-host-store'
+import {
+  isMissingPaymentProviderColumnError,
+  parseAdminEventPaymentProvider,
+} from '@/lib/event-payment-provider'
 
 const EVENT_TYPES = new Set([
   'standard_event',
@@ -202,7 +206,32 @@ function stripUnknownEventWriteColumns<T extends Record<string, unknown>>(
   ) {
     return omitRsvpQuestionFields(payload) as T
   }
+  if (
+    isMissingPaymentProviderColumnError(error) &&
+    'payment_provider' in payload
+  ) {
+    const rest = { ...payload }
+    delete rest.payment_provider
+    return rest
+  }
   return null
+}
+
+async function persistAdminPaymentProvider(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  eventId: string,
+  paymentProvider: unknown
+): Promise<{ error?: string }> {
+  const parsed = parseAdminEventPaymentProvider(paymentProvider)
+  if ('error' in parsed) return parsed
+  const { error } = await supabase
+    .from('events')
+    .update({ payment_provider: parsed.provider })
+    .eq('id', eventId)
+  if (error && !isMissingPaymentProviderColumnError(error)) {
+    return { error: getEventWriteErrorMessage(error) }
+  }
+  return {}
 }
 
 export async function createEvent(input: {
@@ -222,6 +251,7 @@ export async function createEvent(input: {
   rsvpQuestion?: string
   rsvpQuestionRequired?: boolean
   listedPublicly?: boolean
+  paymentProvider?: string
   primaryHostId?: string
   additionalHostIds?: string[]
 }) {
@@ -234,6 +264,9 @@ export async function createEvent(input: {
   }
   if (hostAssignmentSubmitted(input) && viewer.role !== 'admin') {
     return { error: 'You do not have permission to assign event hosts.' }
+  }
+  if (input.paymentProvider != null && viewer.role !== 'admin') {
+    return { error: 'Only admins can set ticket payments.' }
   }
 
   const privileged = isPrivilegedEventManager(viewer.role)
@@ -282,6 +315,7 @@ export async function createEvent(input: {
   let feeCents: number | null = null
   let priorityIso: string | null = null
   let generalIso: string | null = null
+  let paymentProvider: 'stripe' | 'square' = 'stripe'
 
   if (privileged) {
     const requestedType = input.eventType?.trim() || 'standard_event'
@@ -306,6 +340,12 @@ export async function createEvent(input: {
           error instanceof Error ? error.message : 'Invalid fee or RSVP window.',
       }
     }
+  }
+
+  if (viewer.role === 'admin') {
+    const parsedProvider = parseAdminEventPaymentProvider(input.paymentProvider)
+    if ('error' in parsedProvider) return { error: parsedProvider.error }
+    paymentProvider = parsedProvider.provider
   }
 
   const sponsorshipEligible = isSponsorshipEligibleEventType(eventType)
@@ -347,6 +387,11 @@ export async function createEvent(input: {
           general_rsvp_opens_at: generalIso,
         }
       : {}),
+    ...(viewer.role === 'admin'
+      ? {
+          payment_provider: paymentProvider,
+        }
+      : {}),
   }
 
   let newEvent: { id: string } | null = null
@@ -378,6 +423,16 @@ export async function createEvent(input: {
     })
     if ('error' in created) return { error: created.error }
     newEvent = { id: created.eventId }
+    if (viewer.role === 'admin') {
+      const savedProvider = await persistAdminPaymentProvider(
+        supabase,
+        created.eventId,
+        paymentProvider
+      )
+      if (savedProvider.error) {
+        return { error: savedProvider.error, eventId: created.eventId }
+      }
+    }
   } else {
     let insertAttempt: Record<string, unknown> = insertPayload
     const inserted = await supabase
@@ -476,12 +531,16 @@ export async function updateEvent(input: {
   rsvpQuestion?: string
   rsvpQuestionRequired?: boolean
   listedPublicly?: boolean
+  paymentProvider?: string
   primaryHostId?: string
   additionalHostIds?: string[]
 }) {
   const viewer = await getViewer()
   if (!viewer) {
     return { error: 'You must be signed in.' }
+  }
+  if (input.paymentProvider != null && viewer.role !== 'admin') {
+    return { error: 'Only admins can set ticket payments.' }
   }
 
   const supabase = await createClient()
@@ -556,6 +615,7 @@ export async function updateEvent(input: {
   let eventType = existing.event_type ?? 'standard_event'
   let status = existing.status
   let feePatch: Record<string, number | string | null> = {}
+  let paymentProvider: 'stripe' | 'square' | undefined
 
   if (canManageTypeAndFee) {
     const requestedType = input.eventType?.trim() || eventType
@@ -588,6 +648,12 @@ export async function updateEvent(input: {
           error instanceof Error ? error.message : 'Invalid fee or RSVP window.',
       }
     }
+
+    if (input.paymentProvider !== undefined) {
+      const parsedProvider = parseAdminEventPaymentProvider(input.paymentProvider)
+      if ('error' in parsedProvider) return { error: parsedProvider.error }
+      paymentProvider = parsedProvider.provider
+    }
   }
 
   const sponsorshipEligible = isSponsorshipEligibleEventType(eventType)
@@ -615,6 +681,7 @@ export async function updateEvent(input: {
           status,
           sponsorship_eligible: sponsorshipEligible,
           ...feePatch,
+          ...(paymentProvider ? { payment_provider: paymentProvider } : {}),
         }
       : {}),
   }
@@ -650,6 +717,14 @@ export async function updateEvent(input: {
       additionalHostIds: hostPlan.additionalHostIds,
     })
     if (saved.error) return { error: saved.error }
+    if (isAdmin && input.paymentProvider !== undefined) {
+      const savedProvider = await persistAdminPaymentProvider(
+        supabase,
+        input.eventId,
+        input.paymentProvider
+      )
+      if (savedProvider.error) return { error: savedProvider.error }
+    }
   } else {
     let updateAttempt: Record<string, unknown> = updatePayload
     let { error } = await supabase

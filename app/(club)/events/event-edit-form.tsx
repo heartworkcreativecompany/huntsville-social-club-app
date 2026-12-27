@@ -19,6 +19,12 @@ import { uploadEventCoverImage } from '@/lib/event-image-storage'
 import type { SponsorOption } from '@/lib/event-sponsors'
 import type { AssignedHost } from '@/lib/event-host-assignment'
 import EventRsvpQuestionFields from '@/components/events/event-rsvp-question-fields'
+import {
+  TICKET_PAYMENTS_HELP,
+  TICKET_PAYMENTS_LABEL,
+  TICKET_PAYMENTS_SQUARE_LABEL,
+  TICKET_PAYMENTS_STRIPE_LABEL,
+} from '@/lib/event-payment-provider'
 
 type EventEditFormProps = {
   eventId: string
@@ -37,6 +43,7 @@ type EventEditFormProps = {
   initialRsvpQuestion?: string | null
   initialRsvpQuestionRequired?: boolean | null
   initialListedPublicly?: boolean | null
+  initialPaymentProvider?: string | null
   initialSponsorIds?: string[]
   availableSponsors?: SponsorOption[]
   initialPrimaryHost?: AssignedHost
@@ -64,6 +71,7 @@ export default function EventEditForm({
   initialRsvpQuestion = null,
   initialRsvpQuestionRequired = false,
   initialListedPublicly = false,
+  initialPaymentProvider = 'stripe',
   initialSponsorIds = [],
   availableSponsors: initialAvailableSponsors = [],
   initialPrimaryHost,
@@ -102,6 +110,9 @@ export default function EventEditForm({
   )
   const [listedPublicly, setListedPublicly] = useState(
     canListPublicly && initialListedPublicly === true
+  )
+  const [paymentProvider, setPaymentProvider] = useState(
+    initialPaymentProvider === 'square' ? 'square' : 'stripe'
   )
   const [availableSponsors, setAvailableSponsors] = useState<SponsorOption[]>(
     initialAvailableSponsors
@@ -162,6 +173,7 @@ export default function EventEditForm({
               feeDollars,
               priorityRsvpOpensAt,
               generalRsvpOpensAt,
+              paymentProvider,
               sponsorIds: selectedSponsorIds,
               ...(primaryHost
                 ? {
@@ -397,6 +409,21 @@ export default function EventEditForm({
                   onChange={(e) => setGeneralRsvpOpensAt(e.target.value)}
                   className={inputClassName}
                 />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="text-muted-foreground">{TICKET_PAYMENTS_LABEL}</span>
+                <select
+                  value={paymentProvider}
+                  onChange={(e) => setPaymentProvider(e.target.value)}
+                  className={inputClassName}
+                  aria-label={TICKET_PAYMENTS_LABEL}
+                >
+                  <option value="stripe">{TICKET_PAYMENTS_STRIPE_LABEL}</option>
+                  <option value="square">{TICKET_PAYMENTS_SQUARE_LABEL}</option>
+                </select>
+                <span className="text-xs text-muted-foreground">
+                  {TICKET_PAYMENTS_HELP}
+                </span>
               </label>
             </div>
 
