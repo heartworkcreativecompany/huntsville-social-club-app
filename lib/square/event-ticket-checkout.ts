@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/lib/database.types'
 import { appBaseUrl } from '@/lib/stripe/config'
@@ -5,6 +6,7 @@ import { MARKETING_HOST, marketingOrigin } from '@/lib/hostnames'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { isMissingPaymentProviderColumnError } from '@/lib/event-payment-provider'
 import {
+  isSquareCheckoutConfigured,
   readSquareRuntimeConfig,
   shouldUseSquareEventCheckout,
 } from '@/lib/square/config'
@@ -13,12 +15,15 @@ import {
   retrieveSquarePaymentLink,
 } from '@/lib/square/client'
 import {
+  deactivatePendingSquareCheckouts,
+  deactivateSquarePaymentLinkIfPresent,
   expireEndedSquareGuestHolds,
   releaseSquareGuestCheckout,
 } from '@/lib/square/guest-hold-expiry'
 
 const CANONICAL_MARKETING_ORIGIN = 'https://huntsvillesocialclub.com'
 const HOLD_MINUTES = 30
+const CHECKOUT_START_ERROR = 'Could not start event fee checkout.'
 
 type AdminClient = SupabaseClient<Database>
 
@@ -71,37 +76,68 @@ export async function loadEventPaymentProvider(
   }
 }
 
-async function reuseOpenMemberCheckout(
+async function pendingMemberCheckout(
   admin: AdminClient,
-  input: { userId: string; eventId: string; amountCents: number }
-): Promise<{ url: string; checkoutId: string } | null> {
+  input: { userId: string; eventId: string }
+) {
   const { data } = await admin
     .from('square_event_checkouts')
-    .select('id, checkout_url, square_payment_link_id')
+    .select(
+      'id, status, checkout_url, square_payment_link_id, expected_amount_cents'
+    )
     .eq('buyer_kind', 'member')
     .eq('user_id', input.userId)
     .eq('event_id', input.eventId)
-    .eq('expected_amount_cents', input.amountCents)
     .eq('status', 'pending')
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle()
+  return data
+}
 
-  if (!data) return null
+async function reuseValidMemberCheckout(
+  admin: AdminClient,
+  input: { userId: string; eventId: string; amountCents: number }
+): Promise<{ url: string; checkoutId: string } | null> {
+  const data = await pendingMemberCheckout(admin, input)
+  if (!data || data.status !== 'pending') return null
+  if (data.expected_amount_cents !== input.amountCents) return null
+
+  if (data.square_payment_link_id) {
+    const retrieved = await retrieveSquarePaymentLink(data.square_payment_link_id)
+    if ('error' in retrieved) return null
+    if (!data.checkout_url) {
+      await admin
+        .from('square_event_checkouts')
+        .update({
+          checkout_url: retrieved.url,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', data.id)
+        .eq('status', 'pending')
+    }
+    return { url: data.checkout_url || retrieved.url, checkoutId: data.id }
+  }
+
   if (data.checkout_url) {
     return { url: data.checkout_url, checkoutId: data.id }
   }
-  if (!data.square_payment_link_id) return null
-  const retrieved = await retrieveSquarePaymentLink(data.square_payment_link_id)
-  if ('error' in retrieved) return null
-  await admin
+  return null
+}
+
+async function pendingCheckoutUrl(
+  admin: AdminClient,
+  checkoutId: string
+): Promise<{ url: string; checkoutId: string } | null> {
+  const { data } = await admin
     .from('square_event_checkouts')
-    .update({
-      checkout_url: retrieved.url,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', data.id)
-  return { url: retrieved.url, checkoutId: data.id }
+    .select('id, status, checkout_url')
+    .eq('id', checkoutId)
+    .maybeSingle()
+  if (data?.status === 'pending' && data.checkout_url) {
+    return { url: data.checkout_url, checkoutId: data.id }
+  }
+  return null
 }
 
 export async function createMemberSquareEventCheckout(input: {
@@ -113,12 +149,12 @@ export async function createMemberSquareEventCheckout(input: {
   | { error: string }
 > {
   const admin = createAdminClient()
-  if (!admin) return { error: 'Could not start event fee checkout.' }
+  if (!admin) return { error: CHECKOUT_START_ERROR }
 
   const event = await loadEventPaymentProvider(admin, input.eventId)
-  if (!event) return { error: 'Could not start event fee checkout.' }
+  if (!event) return { error: CHECKOUT_START_ERROR }
   if (!shouldUseSquareEventCheckout(event.paymentProvider)) {
-    return { error: 'Could not start event fee checkout.' }
+    return { error: CHECKOUT_START_ERROR }
   }
 
   const feeCents = event.feeCents ?? 0
@@ -126,7 +162,7 @@ export async function createMemberSquareEventCheckout(input: {
     return { error: 'This event does not have a registration fee configured.' }
   }
 
-  const reused = await reuseOpenMemberCheckout(admin, {
+  const reused = await reuseValidMemberCheckout(admin, {
     userId: input.userId,
     eventId: input.eventId,
     amountCents: feeCents,
@@ -135,10 +171,24 @@ export async function createMemberSquareEventCheckout(input: {
     return { url: reused.url, sessionId: reused.checkoutId, provider: 'square' }
   }
 
-  const config = readSquareRuntimeConfig()
-  if (!config) return { error: 'Could not start event fee checkout.' }
+  await deactivatePendingSquareCheckouts(admin, {
+    eventId: input.eventId,
+    userId: input.userId,
+  })
 
-  const idempotencyKey = `member:${input.userId}:${input.eventId}:${feeCents}`
+  const raced = await reuseValidMemberCheckout(admin, {
+    userId: input.userId,
+    eventId: input.eventId,
+    amountCents: feeCents,
+  })
+  if (raced) {
+    return { url: raced.url, sessionId: raced.checkoutId, provider: 'square' }
+  }
+
+  const config = readSquareRuntimeConfig()
+  if (!config) return { error: CHECKOUT_START_ERROR }
+
+  const idempotencyKey = randomUUID()
   const created = await createSquarePaymentLink({
     idempotencyKey,
     title: event.title?.trim() || 'Event registration',
@@ -147,7 +197,7 @@ export async function createMemberSquareEventCheckout(input: {
     buyerEmail: input.email,
   })
   if ('error' in created) {
-    return { error: 'Could not start event fee checkout.' }
+    return { error: CHECKOUT_START_ERROR }
   }
 
   const inserted = await admin
@@ -169,19 +219,39 @@ export async function createMemberSquareEventCheckout(input: {
     .maybeSingle()
 
   if (inserted.error || !inserted.data?.id) {
-    const existing = await admin
+    const existingPending = await pendingMemberCheckout(admin, {
+      userId: input.userId,
+      eventId: input.eventId,
+    })
+    if (existingPending?.id) {
+      const reusedPending = await pendingCheckoutUrl(admin, existingPending.id)
+      if (reusedPending) {
+        await deactivateSquarePaymentLinkIfPresent(created.id)
+        return {
+          url: reusedPending.url,
+          sessionId: reusedPending.checkoutId,
+          provider: 'square',
+        }
+      }
+    }
+
+    const existingOrder = await admin
       .from('square_event_checkouts')
-      .select('id, checkout_url')
+      .select('id, status, checkout_url')
       .eq('square_order_id', created.orderId)
       .maybeSingle()
-    if (existing.data?.checkout_url) {
+    if (
+      existingOrder.data?.status === 'pending' &&
+      existingOrder.data.checkout_url
+    ) {
       return {
-        url: existing.data.checkout_url,
-        sessionId: existing.data.id,
+        url: existingOrder.data.checkout_url,
+        sessionId: existingOrder.data.id,
         provider: 'square',
       }
     }
-    return { error: 'Could not start event fee checkout.' }
+    await deactivateSquarePaymentLinkIfPresent(created.id)
+    return { error: CHECKOUT_START_ERROR }
   }
 
   return {
@@ -250,6 +320,7 @@ export async function createGuestSquareEventCheckout(input: {
   })
 
   if (inserted.error) {
+    await deactivateSquarePaymentLinkIfPresent(created.id)
     await releaseSquareGuestCheckout(admin, input.registrationId)
     return { error: 'error' }
   }
@@ -268,10 +339,13 @@ export async function startMemberEventTicketCheckout(input: {
   | { url: string; sessionId: string; provider?: 'stripe' | 'square' }
   | { error: string }
 > {
-  const admin = createAdminClient()
-  if (admin) {
+  if (isSquareCheckoutConfigured()) {
+    const admin = createAdminClient()
+    if (!admin) return { error: CHECKOUT_START_ERROR }
+
     const event = await loadEventPaymentProvider(admin, input.eventId)
-    if (event && shouldUseSquareEventCheckout(event.paymentProvider)) {
+    if (!event) return { error: CHECKOUT_START_ERROR }
+    if (shouldUseSquareEventCheckout(event.paymentProvider)) {
       return createMemberSquareEventCheckout({
         eventId: input.eventId,
         userId: input.userId,

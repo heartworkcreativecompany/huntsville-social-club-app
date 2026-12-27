@@ -13,48 +13,57 @@ export function isSquareEventsEnabled(): boolean {
   return readEnv('SQUARE_EVENTS_ENABLED') === 'true'
 }
 
-export type SquareRuntimeConfig = {
+export type SquareApiCredentials = {
   environment: 'sandbox' | 'production'
   accessToken: string
-  locationId: string
-  webhookSignatureKey: string
-  webhookUrl: string
   apiBaseUrl: string
 }
 
-export function readSquareRuntimeConfig(): SquareRuntimeConfig | null {
+export type SquareRuntimeConfig = SquareApiCredentials & {
+  locationId: string
+  webhookSignatureKey: string
+  webhookUrl: string
+}
+
+function readSquareEnvironment(): 'sandbox' | 'production' | null {
   const environmentRaw = readEnv('SQUARE_ENVIRONMENT')?.toLowerCase()
-  const environment =
-    environmentRaw === 'production'
-      ? 'production'
-      : environmentRaw === 'sandbox'
-        ? 'sandbox'
-        : null
+  if (environmentRaw === 'production') return 'production'
+  if (environmentRaw === 'sandbox') return 'sandbox'
+  return null
+}
+
+function squareApiBaseUrl(environment: 'sandbox' | 'production'): string {
+  return environment === 'production'
+    ? 'https://connect.squareup.com'
+    : 'https://connect.squareupsandbox.com'
+}
+
+export function readSquareApiCredentials(): SquareApiCredentials | null {
+  const environment = readSquareEnvironment()
   const accessToken = readEnv('SQUARE_ACCESS_TOKEN')
+  if (!environment || !accessToken) return null
+  return {
+    environment,
+    accessToken,
+    apiBaseUrl: squareApiBaseUrl(environment),
+  }
+}
+
+export function readSquareRuntimeConfig(): SquareRuntimeConfig | null {
+  const credentials = readSquareApiCredentials()
   const locationId = readEnv('SQUARE_LOCATION_ID')
   const webhookSignatureKey = readEnv('SQUARE_WEBHOOK_SIGNATURE_KEY')
   const webhookUrl = readEnv('SQUARE_WEBHOOK_URL')
 
-  if (
-    !environment ||
-    !accessToken ||
-    !locationId ||
-    !webhookSignatureKey ||
-    !webhookUrl
-  ) {
+  if (!credentials || !locationId || !webhookSignatureKey || !webhookUrl) {
     return null
   }
 
   return {
-    environment,
-    accessToken,
+    ...credentials,
     locationId,
     webhookSignatureKey,
     webhookUrl,
-    apiBaseUrl:
-      environment === 'production'
-        ? 'https://connect.squareup.com'
-        : 'https://connect.squareupsandbox.com',
   }
 }
 

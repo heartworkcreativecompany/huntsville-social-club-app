@@ -1,7 +1,8 @@
 import {
   SQUARE_API_VERSION,
+  readSquareApiCredentials,
   readSquareRuntimeConfig,
-  type SquareRuntimeConfig,
+  type SquareApiCredentials,
 } from '@/lib/square/config'
 
 export type SquarePaymentLink = {
@@ -22,7 +23,7 @@ export function setSquareFetchForTests(next: FetchLike | null) {
   fetchImpl = next ?? fetch
 }
 
-function headers(config: SquareRuntimeConfig): HeadersInit {
+function headers(config: SquareApiCredentials): HeadersInit {
   return {
     Authorization: `Bearer ${config.accessToken}`,
     'Content-Type': 'application/json',
@@ -31,10 +32,13 @@ function headers(config: SquareRuntimeConfig): HeadersInit {
 }
 
 async function squareRequest(
-  config: SquareRuntimeConfig,
+  config: SquareApiCredentials,
   path: string,
   init: RequestInit
-): Promise<{ ok: true; json: Record<string, unknown> } | SquareApiError> {
+): Promise<
+  | { ok: true; json: Record<string, unknown>; status: number }
+  | (SquareApiError & { status?: number })
+> {
   try {
     const response = await fetchImpl(`${config.apiBaseUrl}${path}`, {
       ...init,
@@ -48,9 +52,9 @@ async function squareRequest(
       unknown
     >
     if (!response.ok) {
-      return { error: 'square_request_failed' }
+      return { error: 'square_request_failed', status: response.status }
     }
-    return { ok: true, json }
+    return { ok: true, json, status: response.status }
   } catch {
     return { error: 'square_request_failed' }
   }
@@ -137,7 +141,7 @@ export async function createSquarePaymentLink(input: {
 export async function retrieveSquarePaymentLink(
   paymentLinkId: string
 ): Promise<SquarePaymentLink | SquareApiError> {
-  const config = readSquareRuntimeConfig()
+  const config = readSquareApiCredentials()
   if (!config) return { error: 'square_not_configured' }
 
   const result = await squareRequest(
@@ -169,7 +173,7 @@ export async function retrieveSquarePaymentLink(
 export async function deleteSquarePaymentLink(
   paymentLinkId: string
 ): Promise<{ ok: true } | SquareApiError> {
-  const config = readSquareRuntimeConfig()
+  const config = readSquareApiCredentials()
   if (!config) return { error: 'square_not_configured' }
   if (!paymentLinkId) return { error: 'square_request_failed' }
 
@@ -178,6 +182,9 @@ export async function deleteSquarePaymentLink(
     `/v2/online-checkout/payment-links/${encodeURIComponent(paymentLinkId)}`,
     { method: 'DELETE' }
   )
-  if ('error' in result) return result
+  if ('error' in result) {
+    if (result.status === 404) return { ok: true }
+    return { error: result.error }
+  }
   return { ok: true }
 }

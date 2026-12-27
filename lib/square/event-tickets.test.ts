@@ -37,6 +37,10 @@ const seatState = vi.hoisted(() => ({
   max: 10 as number | null,
 }))
 
+const adminControl = vi.hoisted(() => ({
+  available: true,
+}))
+
 const db = vi.hoisted(() => {
   const state = {
     event: {
@@ -45,8 +49,11 @@ const db = vi.hoisted(() => {
       fee_cents: 2500,
       payment_provider: 'square',
       attendance_max: 10 as number | null,
+      status: 'published',
       rsvp_question_required: false,
     },
+    eventMissing: false,
+    eventLookupError: null as { message: string } | null,
     checkouts: [] as Record<string, unknown>[],
     attendees: [] as Record<string, unknown>[],
     guests: [] as Record<string, unknown>[],
@@ -89,99 +96,170 @@ vi.mock('@/lib/stripe/event-fee-checkout', () => ({
   })),
 }))
 
-function matches(row: Record<string, unknown>, filters: [string, unknown][]) {
-  return filters.every(([column, value]) => row[column] === value)
+type Filter =
+  | { op: 'eq'; column: string; value: unknown }
+  | { op: 'lte'; column: string; value: unknown }
+  | { op: 'in'; column: string; value: unknown[] }
+  | { op: 'is'; column: string; value: unknown }
+
+function matches(row: Record<string, unknown>, filters: Filter[]) {
+  return filters.every((filter) => {
+    const current = row[filter.column]
+    if (filter.op === 'eq') return current === filter.value
+    if (filter.op === 'lte') {
+      return current != null && String(current) <= String(filter.value)
+    }
+    if (filter.op === 'in') return filter.value.includes(current)
+    if (filter.value == null) return current == null
+    return current === filter.value
+  })
 }
 
 vi.mock('@/lib/supabase/admin', () => ({
-  createAdminClient: () => ({
-    from(table: string) {
-      const filters: [string, unknown][] = []
-      const api: Record<string, unknown> = {}
-      const rowsFor = () => {
-        if (table === 'events') return [db.event]
-        if (table === 'square_event_checkouts') return db.checkouts
-        if (table === 'event_attendees') return db.attendees
-        if (table === 'guest_event_registrations') return db.guests
-        if (table === 'square_webhook_events') {
-          return [...db.processed].map((event_id) => ({ event_id }))
-        }
-        return []
-      }
-      const chain = () => api
-      api.select = () => chain()
-      api.insert = (payload: Record<string, unknown>) => {
-        db.inserts.push({ table, ...payload })
-        if (table === 'square_event_checkouts') {
-          const row = {
-            id: CHECKOUT_ID,
-            status: 'pending',
-            ...payload,
+  createAdminClient: () => {
+    if (!adminControl.available) return null
+    return {
+      from(table: string) {
+        const filters: Filter[] = []
+        const api: Record<string, unknown> = {}
+        const rowsFor = () => {
+          if (table === 'events') return db.eventMissing ? [] : [db.event]
+          if (table === 'square_event_checkouts') return db.checkouts
+          if (table === 'event_attendees') return db.attendees
+          if (table === 'guest_event_registrations') return db.guests
+          if (table === 'square_webhook_events') {
+            return [...db.processed].map((event_id) => ({ event_id }))
           }
-          db.checkouts.push(row)
+          return []
         }
-        if (table === 'event_attendees') db.attendees.push(payload)
-        if (table === 'square_webhook_events') {
-          db.processed.add(String(payload.event_id))
-        }
-        return {
-          select: () => ({
-            maybeSingle: async () => ({
-              data: { id: CHECKOUT_ID, user_id: payload.user_id },
-              error: null,
+        const chain = () => api
+        api.select = () => chain()
+        api.insert = (payload: Record<string, unknown>) => {
+          db.inserts.push({ table, ...payload })
+          let insertError: { message: string; code: string } | null = null
+          let insertedId = CHECKOUT_ID
+          if (table === 'square_event_checkouts') {
+            const pendingMemberClash =
+              payload.buyer_kind === 'member' &&
+              db.checkouts.some(
+                (row) =>
+                  row.buyer_kind === 'member' &&
+                  row.user_id === payload.user_id &&
+                  row.event_id === payload.event_id &&
+                  row.status === 'pending'
+              )
+            const keyClash = db.checkouts.some(
+              (row) =>
+                row.idempotency_key === payload.idempotency_key ||
+                row.square_order_id === payload.square_order_id
+            )
+            if (pendingMemberClash || keyClash) {
+              insertError = { message: 'duplicate', code: '23505' }
+            } else {
+              insertedId =
+                db.checkouts.length === 0
+                  ? CHECKOUT_ID
+                  : `55555555-5555-4555-8555-55555555555${db.checkouts.length}`
+              db.checkouts.push({
+                id: insertedId,
+                status: 'pending',
+                payment_link_deleted_at: null,
+                ...payload,
+              })
+            }
+          }
+          if (table === 'event_attendees') db.attendees.push(payload)
+          if (table === 'square_webhook_events') {
+            db.processed.add(String(payload.event_id))
+          }
+          return {
+            select: () => ({
+              maybeSingle: async () =>
+                insertError
+                  ? { data: null, error: insertError }
+                  : {
+                      data: { id: insertedId, user_id: payload.user_id },
+                      error: null,
+                    },
             }),
-          }),
-          then: (resolve: (value: { error: null }) => unknown) =>
-            resolve({ error: null }),
+            then: (
+              resolve: (value: { error: { message: string } | null }) => unknown
+            ) => resolve({ error: insertError }),
+          }
         }
-      }
-      api.update = (payload: Record<string, unknown>) => {
-        db.updates.push({ table, payload })
-        const updateChain: Record<string, unknown> = {}
-        updateChain.eq = (column: string, value: unknown) => {
-          filters.push([column, value])
+        api.update = (payload: Record<string, unknown>) => {
+          db.updates.push({ table, payload })
+          const updateChain: Record<string, unknown> = {}
+          updateChain.eq = (column: string, value: unknown) => {
+            filters.push({ op: 'eq', column, value })
+            return updateChain
+          }
+          updateChain.in = (column: string, value: unknown[]) => {
+            filters.push({ op: 'in', column, value })
+            return updateChain
+          }
+          updateChain.select = () => ({
+            then: undefined,
+          })
+          updateChain.then = (
+            resolve: (value: {
+              error: null
+              count: number
+              data: unknown[]
+            }) => unknown
+          ) => {
+            for (const row of rowsFor()) {
+              if (matches(row, filters)) Object.assign(row, payload)
+            }
+            return resolve({
+              error: null,
+              count: 1,
+              data: rowsFor().filter((row) => matches(row, filters)),
+            })
+          }
           return updateChain
         }
-        updateChain.in = () => updateChain
-        updateChain.select = () => ({
-          then: undefined,
-        })
-        updateChain.then = (
-          resolve: (value: { error: null; count: number; data: unknown[] }) => unknown
-        ) => {
-          for (const row of rowsFor()) {
-            if (matches(row, filters)) Object.assign(row, payload)
-          }
-          return resolve({
-            error: null,
-            count: 1,
-            data: rowsFor().filter((row) => matches(row, filters)),
-          })
+        api.eq = (column: string, value: unknown) => {
+          filters.push({ op: 'eq', column, value })
+          return api
         }
-        return updateChain
-      }
-      api.eq = (column: string, value: unknown) => {
-        filters.push([column, value])
+        api.lte = (column: string, value: unknown) => {
+          filters.push({ op: 'lte', column, value })
+          return api
+        }
+        api.order = () => api
+        api.limit = () => api
+        api.in = (column: string, value: unknown[]) => {
+          filters.push({ op: 'in', column, value })
+          return api
+        }
+        api.is = (column: string, value: unknown) => {
+          filters.push({ op: 'is', column, value })
+          return api
+        }
+        api.maybeSingle = async () => {
+          if (table === 'events' && db.eventLookupError) {
+            return { data: null, error: db.eventLookupError }
+          }
+          return {
+            data: rowsFor().find((row) => matches(row, filters)) ?? null,
+            error: null,
+          }
+        }
+        api.then = (
+          resolve: (value: {
+            data: Record<string, unknown>[]
+            error: null
+          }) => unknown
+        ) =>
+          resolve({
+            data: rowsFor().filter((row) => matches(row, filters)),
+            error: null,
+          })
         return api
-      }
-      api.lte = () => api
-      api.order = () => api
-      api.limit = () => api
-      api.in = () => api
-      api.maybeSingle = async () => ({
-        data: rowsFor().find((row) => matches(row, filters)) ?? null,
-        error: null,
-      })
-      api.then = (
-        resolve: (value: { data: Record<string, unknown>[]; error: null }) => unknown
-      ) =>
-        resolve({
-          data: rowsFor().filter((row) => matches(row, filters)),
-          error: null,
-        })
-      return api
-    },
-  }),
+      },
+    }
+  },
 }))
 
 function enableSquare() {
@@ -224,7 +302,12 @@ function paymentBody(overrides: Record<string, unknown> = {}) {
 describe('Square community event tickets', () => {
   beforeEach(() => {
     disableSquare()
+    adminControl.available = true
     db.event.payment_provider = 'square'
+    db.event.fee_cents = 2500
+    db.event.status = 'published'
+    db.eventMissing = false
+    db.eventLookupError = null
     db.checkouts = []
     db.attendees = []
     db.guests = []
@@ -235,15 +318,25 @@ describe('Square community event tickets', () => {
     seatState.max = 10
     ticketMail.confirmEventAdmission.mockClear()
     squareFetch.mockReset()
-    squareFetch.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        payment_link: {
-          id: LINK_ID,
-          order_id: ORDER_ID,
-          url: 'https://square.link/u/test',
-        },
-      }),
+    squareFetch.mockImplementation(async (_url: string, init?: { method?: string }) => {
+      if (init?.method === 'DELETE') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: LINK_ID }),
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          payment_link: {
+            id: LINK_ID,
+            order_id: ORDER_ID,
+            url: 'https://square.link/u/test',
+          },
+        }),
+      }
     })
     setSquareFetchForTests(squareFetch as unknown as typeof fetch)
   })
@@ -344,7 +437,9 @@ describe('Square community event tickets', () => {
       email: 'member@example.com',
     })
     expect(result).toMatchObject({ url: 'https://square.link/u/existing' })
-    expect(squareFetch).not.toHaveBeenCalled()
+    expect(
+      squareFetch.mock.calls.some((call) => call[1]?.method === 'POST')
+    ).toBe(false)
   })
 
   it('issues member and guest tickets only after a matching COMPLETED payment', async () => {
@@ -570,5 +665,338 @@ describe('Square community event tickets', () => {
     expect(readFileSync(resolve(process.cwd(), '.env.example'), 'utf8')).toContain(
       'SQUARE_EVENTS_ENABLED=false'
     )
+  })
+
+  it('gives each new member checkout its own key and never returns a completed URL', async () => {
+    enableSquare()
+    db.checkouts.push({
+      id: CHECKOUT_ID,
+      buyer_kind: 'member',
+      user_id: USER_ID,
+      event_id: EVENT_ID,
+      expected_amount_cents: 2500,
+      status: 'paid',
+      checkout_url: 'https://square.link/u/completed',
+      square_payment_link_id: LINK_ID,
+      square_order_id: 'order_paid',
+      idempotency_key: 'old-paid-key',
+    })
+    const { createMemberSquareEventCheckout } = await import(
+      '@/lib/square/event-ticket-checkout'
+    )
+    const first = await createMemberSquareEventCheckout({
+      eventId: EVENT_ID,
+      userId: USER_ID,
+      email: 'member@example.com',
+    })
+    expect(first).toMatchObject({ url: 'https://square.link/u/test' })
+    expect(first).not.toMatchObject({ url: 'https://square.link/u/completed' })
+    const firstKey = JSON.parse(String(squareFetch.mock.calls.find((call) => call[1]?.method === 'POST')?.[1]?.body))
+      .idempotency_key
+    expect(firstKey).not.toBe('old-paid-key')
+    expect(firstKey).not.toBe(`member:${USER_ID}:${EVENT_ID}:2500`)
+
+    db.checkouts = db.checkouts.map((row) =>
+      row.status === 'pending' ? { ...row, status: 'needs_review' } : row
+    )
+    squareFetch.mockClear()
+    squareFetch.mockImplementation(async (_url: string, init?: { method?: string; body?: string }) => {
+      if (init?.method === 'DELETE') {
+        return { ok: true, status: 200, json: async () => ({ id: LINK_ID }) }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          payment_link: {
+            id: 'plink_square_2',
+            order_id: 'order_square_2',
+            url: 'https://square.link/u/fresh',
+          },
+        }),
+      }
+    })
+    const second = await createMemberSquareEventCheckout({
+      eventId: EVENT_ID,
+      userId: USER_ID,
+      email: 'member@example.com',
+    })
+    expect(second).toMatchObject({ url: 'https://square.link/u/fresh' })
+    const secondKey = JSON.parse(
+      String(squareFetch.mock.calls.find((call) => call[1]?.method === 'POST')?.[1]?.body)
+    ).idempotency_key
+    expect(secondKey).not.toBe(firstKey)
+
+    db.checkouts = []
+    squareFetch.mockClear()
+    squareFetch.mockImplementation(async (_url: string, init?: { method?: string }) => {
+      if (init?.method === 'DELETE') {
+        return { ok: true, status: 200, json: async () => ({ id: LINK_ID }) }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          payment_link: {
+            id: LINK_ID,
+            order_id: ORDER_ID,
+            url: 'https://square.link/u/open',
+          },
+        }),
+      }
+    })
+    const [left, right] = await Promise.all([
+      createMemberSquareEventCheckout({
+        eventId: EVENT_ID,
+        userId: USER_ID,
+        email: 'member@example.com',
+      }),
+      createMemberSquareEventCheckout({
+        eventId: EVENT_ID,
+        userId: USER_ID,
+        email: 'member@example.com',
+      }),
+    ])
+    expect(left).toMatchObject({ url: 'https://square.link/u/open' })
+    expect(right).toMatchObject({ url: 'https://square.link/u/open' })
+    expect(db.checkouts.filter((row) => row.status === 'pending')).toHaveLength(1)
+  })
+
+  it('deactivates older member links after a fee change and reviews a superseded payment', async () => {
+    enableSquare()
+    db.checkouts.push({
+      id: CHECKOUT_ID,
+      square_order_id: ORDER_ID,
+      square_payment_link_id: LINK_ID,
+      buyer_kind: 'member',
+      event_id: EVENT_ID,
+      user_id: USER_ID,
+      guest_registration_id: null,
+      expected_amount_cents: 2500,
+      currency: 'USD',
+      location_id: LOCATION_ID,
+      status: 'pending',
+      checkout_url: 'https://square.link/u/old-fee',
+      idempotency_key: 'old-fee-key',
+      payment_link_deleted_at: null,
+    })
+    db.event.fee_cents = 3000
+    const { createMemberSquareEventCheckout } = await import(
+      '@/lib/square/event-ticket-checkout'
+    )
+    squareFetch.mockImplementation(async (_url: string, init?: { method?: string }) => {
+      if (init?.method === 'DELETE') {
+        return { ok: true, status: 200, json: async () => ({ id: LINK_ID }) }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          payment_link: {
+            id: 'plink_square_fee',
+            order_id: 'order_square_fee',
+            url: 'https://square.link/u/new-fee',
+          },
+        }),
+      }
+    })
+    const created = await createMemberSquareEventCheckout({
+      eventId: EVENT_ID,
+      userId: USER_ID,
+      email: 'member@example.com',
+    })
+    expect(created).toMatchObject({ url: 'https://square.link/u/new-fee' })
+    expect(db.checkouts[0]?.status).toBe('superseded')
+    expect(
+      squareFetch.mock.calls.some((call) => call[1]?.method === 'DELETE')
+    ).toBe(true)
+
+    const { applySquarePaymentWebhook, parseSquareWebhookEvent } = await import(
+      '@/lib/square/event-ticket-webhook'
+    )
+    await applySquarePaymentWebhook(
+      (await import('@/lib/supabase/admin')).createAdminClient() as never,
+      parseSquareWebhookEvent(JSON.parse(paymentBody()))!
+    )
+    expect(ticketMail.confirmEventAdmission).not.toHaveBeenCalled()
+    expect(db.checkouts[0]?.status).toBe('needs_review')
+
+    const actions = readFileSync(
+      resolve(process.cwd(), 'app/(club)/events/actions.ts'),
+      'utf8'
+    )
+    expect(actions).toContain('deactivatePendingSquareCheckouts')
+    expect(actions).toContain('feeChanged || providerChanged || cancelledNow')
+  })
+
+  it('checks capacity after a guest hold expires even if status is still pending_payment', async () => {
+    enableSquare()
+    seatState.taken = 10
+    db.event.attendance_max = 10
+    const { applySquarePaymentWebhook, parseSquareWebhookEvent } = await import(
+      '@/lib/square/event-ticket-webhook'
+    )
+    db.checkouts.push({
+      id: CHECKOUT_ID,
+      square_order_id: ORDER_ID,
+      buyer_kind: 'guest',
+      event_id: EVENT_ID,
+      user_id: null,
+      guest_registration_id: REGISTRATION_ID,
+      expected_amount_cents: 2500,
+      currency: 'USD',
+      location_id: LOCATION_ID,
+      status: 'pending',
+    })
+    db.guests.push({
+      id: REGISTRATION_ID,
+      status: 'pending_payment',
+      event_id: EVENT_ID,
+      expires_at: new Date(Date.now() - 60_000).toISOString(),
+    })
+    await applySquarePaymentWebhook(
+      (await import('@/lib/supabase/admin')).createAdminClient() as never,
+      parseSquareWebhookEvent(JSON.parse(paymentBody()))!
+    )
+    expect(ticketMail.confirmEventAdmission).not.toHaveBeenCalled()
+    expect(db.checkouts[0]?.status).toBe('needs_review')
+
+    ticketMail.confirmEventAdmission.mockClear()
+    db.checkouts[0]!.status = 'pending'
+    db.guests[0] = {
+      id: REGISTRATION_ID,
+      status: 'pending_payment',
+      event_id: EVENT_ID,
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+    }
+    await applySquarePaymentWebhook(
+      (await import('@/lib/supabase/admin')).createAdminClient() as never,
+      parseSquareWebhookEvent(JSON.parse(paymentBody()))!
+    )
+    expect(ticketMail.confirmEventAdmission).toHaveBeenCalled()
+  })
+
+  it('does not fall back to Stripe when Square is enabled and provider lookup fails', async () => {
+    enableSquare()
+    const { startMemberEventTicketCheckout } = await import(
+      '@/lib/square/event-ticket-checkout'
+    )
+    const { createEventFeeCheckoutSession } = await import(
+      '@/lib/stripe/event-fee-checkout'
+    )
+    vi.mocked(createEventFeeCheckoutSession).mockClear()
+
+    adminControl.available = false
+    const missingAdmin = await startMemberEventTicketCheckout({
+      supabase: {} as never,
+      eventId: EVENT_ID,
+      eventTitle: 'Community Picnic',
+      feeCents: 2500,
+      userId: USER_ID,
+      email: 'member@example.com',
+    })
+    expect(missingAdmin).toEqual({ error: 'Could not start event fee checkout.' })
+    expect(createEventFeeCheckoutSession).not.toHaveBeenCalled()
+
+    adminControl.available = true
+    db.eventLookupError = { message: 'connection failed' }
+    const lookupFailed = await startMemberEventTicketCheckout({
+      supabase: {} as never,
+      eventId: EVENT_ID,
+      eventTitle: 'Community Picnic',
+      feeCents: 2500,
+      userId: USER_ID,
+      email: 'member@example.com',
+    })
+    expect(lookupFailed).toEqual({ error: 'Could not start event fee checkout.' })
+    expect(createEventFeeCheckoutSession).not.toHaveBeenCalled()
+  })
+
+  it('still deletes outstanding Square links when the switch is off and retries failed deletes', async () => {
+    enableSquare()
+    process.env.SQUARE_EVENTS_ENABLED = 'false'
+    db.checkouts.push({
+      id: CHECKOUT_ID,
+      buyer_kind: 'guest',
+      event_id: EVENT_ID,
+      guest_registration_id: REGISTRATION_ID,
+      square_payment_link_id: LINK_ID,
+      status: 'pending',
+      expires_at: new Date(Date.now() - 60_000).toISOString(),
+      payment_link_deleted_at: null,
+    })
+    db.guests.push({
+      id: REGISTRATION_ID,
+      status: 'pending_payment',
+      event_id: EVENT_ID,
+    })
+    const { expireEndedSquareGuestHolds } = await import(
+      '@/lib/square/guest-hold-expiry'
+    )
+    await expireEndedSquareGuestHolds(
+      (await import('@/lib/supabase/admin')).createAdminClient() as never
+    )
+    expect(
+      squareFetch.mock.calls.some((call) => call[1]?.method === 'DELETE')
+    ).toBe(true)
+    expect(db.checkouts[0]?.status).toBe('expired')
+
+    db.checkouts[0] = {
+      ...db.checkouts[0],
+      status: 'pending',
+      payment_link_deleted_at: null,
+    }
+    squareFetch.mockImplementation(async (_url: string, init?: { method?: string }) => {
+      if (init?.method === 'DELETE') {
+        return { ok: false, status: 500, json: async () => ({}) }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    })
+    await expireEndedSquareGuestHolds(
+      (await import('@/lib/supabase/admin')).createAdminClient() as never
+    )
+    expect(db.checkouts[0]?.status).toBe('pending')
+  })
+
+  it('keeps Square payment records when an event is deleted and still lists them for review', async () => {
+    enableSquare()
+    const sql = readFileSync(
+      resolve(
+        process.cwd(),
+        'supabase/migrations/20261226220000_square_community_event_tickets.sql'
+      ),
+      'utf8'
+    )
+    expect(sql).toContain('references public.events (id) on delete set null')
+    expect(sql).not.toContain('references public.events (id) on delete cascade')
+
+    db.eventMissing = true
+    db.checkouts.push({
+      id: CHECKOUT_ID,
+      square_order_id: ORDER_ID,
+      buyer_kind: 'member',
+      event_id: null,
+      user_id: USER_ID,
+      guest_registration_id: null,
+      expected_amount_cents: 2500,
+      currency: 'USD',
+      location_id: LOCATION_ID,
+      status: 'pending',
+    })
+    const { applySquarePaymentWebhook, parseSquareWebhookEvent } = await import(
+      '@/lib/square/event-ticket-webhook'
+    )
+    await applySquarePaymentWebhook(
+      (await import('@/lib/supabase/admin')).createAdminClient() as never,
+      parseSquareWebhookEvent(JSON.parse(paymentBody()))!
+    )
+    expect(ticketMail.confirmEventAdmission).not.toHaveBeenCalled()
+    expect(db.checkouts[0]?.status).toBe('needs_review')
+
+    const adminPage = readFileSync(
+      resolve(process.cwd(), 'app/(club)/admin/events/page.tsx'),
+      'utf8'
+    )
+    expect(adminPage).toContain("event?.title ?? 'Deleted event'")
   })
 })

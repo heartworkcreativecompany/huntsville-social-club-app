@@ -56,7 +56,7 @@ create table if not exists public.square_event_checkouts (
   square_payment_link_id text,
   square_payment_id text,
   buyer_kind text not null,
-  event_id uuid not null references public.events (id) on delete cascade,
+  event_id uuid references public.events (id) on delete set null,
   user_id uuid references public.profiles (id) on delete set null,
   guest_registration_id uuid references public.guest_event_registrations (id) on delete set null,
   expected_amount_cents integer not null,
@@ -67,6 +67,7 @@ create table if not exists public.square_event_checkouts (
   status text not null default 'pending',
   expires_at timestamptz,
   paid_at timestamptz,
+  payment_link_deleted_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint square_event_checkouts_order_id_key unique (square_order_id),
@@ -76,7 +77,7 @@ create table if not exists public.square_event_checkouts (
   constraint square_event_checkouts_buyer_ref_check
     check (
       (buyer_kind = 'member' and user_id is not null and guest_registration_id is null)
-      or (buyer_kind = 'guest' and guest_registration_id is not null)
+      or (buyer_kind = 'guest' and user_id is null)
     ),
   constraint square_event_checkouts_amount_positive
     check (expected_amount_cents > 0),
@@ -88,7 +89,8 @@ create table if not exists public.square_event_checkouts (
           'paid'::text,
           'expired'::text,
           'needs_review'::text,
-          'failed'::text
+          'failed'::text,
+          'superseded'::text
         ]
       )
     )
@@ -100,6 +102,10 @@ create index if not exists square_event_checkouts_event_id_idx
 create index if not exists square_event_checkouts_member_open_idx
   on public.square_event_checkouts (user_id, event_id, expected_amount_cents)
   where buyer_kind = 'member' and status = 'pending';
+
+create unique index if not exists square_event_checkouts_one_pending_member_idx
+  on public.square_event_checkouts (user_id, event_id)
+  where buyer_kind = 'member' and status = 'pending' and user_id is not null and event_id is not null;
 
 create index if not exists square_event_checkouts_needs_review_idx
   on public.square_event_checkouts (created_at desc)

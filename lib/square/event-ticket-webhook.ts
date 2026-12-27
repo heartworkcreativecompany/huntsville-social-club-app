@@ -45,7 +45,7 @@ type CheckoutRow = {
   square_order_id: string
   square_payment_id: string | null
   buyer_kind: string
-  event_id: string
+  event_id: string | null
   user_id: string | null
   guest_registration_id: string | null
   expected_amount_cents: number
@@ -128,19 +128,43 @@ async function markCheckout(
   if (error) throw new Error('checkout_update_failed')
 }
 
-async function eventIsFull(eventId: string): Promise<boolean> {
+async function loadCheckoutEvent(
+  admin: AdminClient,
+  eventId: string | null
+): Promise<{ attendance_max: number | null; status: string } | null> {
+  if (!eventId) return null
+  const { data, error } = await admin
+    .from('events')
+    .select('attendance_max, status')
+    .eq('id', eventId)
+    .maybeSingle()
+  if (error) throw new Error('event_load_failed')
+  return data
+}
+
+async function eventIsFull(
+  admin: AdminClient,
+  eventId: string
+): Promise<boolean> {
   const takenSeats = await loadEventTakenSeatCount(eventId)
   if (takenSeats == null) {
     throw new Error('Could not check event capacity.')
   }
-  const admin = (await import('@/lib/supabase/admin')).createAdminClient()
-  if (!admin) throw new Error('Admin client unavailable.')
-  const { data: event } = await admin
-    .from('events')
-    .select('attendance_max')
-    .eq('id', eventId)
-    .maybeSingle()
+  const event = await loadCheckoutEvent(admin, eventId)
   return isEventAtCapacity(takenSeats, event?.attendance_max)
+}
+
+function guestHoldHasEnded(row: {
+  status: string
+  expires_at: string | null
+}): boolean {
+  if (row.status === 'expired') return true
+  if (row.status !== 'pending_payment' || !row.expires_at) return false
+  return Date.parse(row.expires_at) <= Date.now()
+}
+
+function checkoutCannotIssueTicket(status: string): boolean {
+  return status === 'superseded' || status === 'failed'
 }
 
 async function confirmMemberSquareTicket(
@@ -150,7 +174,11 @@ async function confirmMemberSquareTicket(
 ): Promise<'issued' | 'needs_review'> {
   const eventId = checkout.event_id
   const userId = checkout.user_id
+  if (!eventId) return 'needs_review'
   if (!userId) throw new Error('missing_member')
+
+  const event = await loadCheckoutEvent(admin, eventId)
+  if (!event || event.status === 'cancelled') return 'needs_review'
 
   const withAnswer = await admin
     .from('event_attendees')
@@ -189,7 +217,7 @@ async function confirmMemberSquareTicket(
       existing.payment_status === 'not_required')
 
   if (!alreadyPaid && existing?.status !== 'going') {
-    if (await eventIsFull(eventId)) return 'needs_review'
+    if (await eventIsFull(admin, eventId)) return 'needs_review'
   }
 
   if (!alreadyPaid) {
@@ -306,15 +334,19 @@ async function confirmGuestSquareTicket(
   checkout: CheckoutRow
 ): Promise<'issued' | 'needs_review'> {
   const registrationId = checkout.guest_registration_id
-  if (!registrationId) throw new Error('missing_guest')
+  if (!checkout.event_id) return 'needs_review'
+  if (!registrationId) return 'needs_review'
+
+  const event = await loadCheckoutEvent(admin, checkout.event_id)
+  if (!event || event.status === 'cancelled') return 'needs_review'
 
   const { data: row, error } = await admin
     .from('guest_event_registrations')
-    .select('id, status, event_id')
+    .select('id, status, event_id, expires_at')
     .eq('id', registrationId)
     .maybeSingle()
   if (error) throw new Error('guest_load_failed')
-  if (!row) throw new Error('guest_not_found')
+  if (!row) return 'needs_review'
   if (row.event_id !== checkout.event_id) throw new Error('guest_event_mismatch')
 
   if (row.status === 'cancelled' || row.status === 'refunded') {
@@ -326,7 +358,10 @@ async function confirmGuestSquareTicket(
       throw new Error('unexpected_guest_status')
     }
 
-    if (row.status === 'expired' && (await eventIsFull(checkout.event_id))) {
+    if (
+      guestHoldHasEnded(row) &&
+      (await eventIsFull(admin, checkout.event_id))
+    ) {
       return 'needs_review'
     }
 
@@ -386,10 +421,24 @@ export async function applySquarePaymentWebhook(
     return
   }
 
-  if (!payment.id || !paymentMatchesCheckout(payment, checkout, config.locationId)) {
+  if (
+    checkoutCannotIssueTicket(checkout.status) ||
+    !checkout.event_id ||
+    !payment.id ||
+    !paymentMatchesCheckout(payment, checkout, config.locationId)
+  ) {
     await markCheckout(admin, checkout.id, {
       status: 'needs_review',
       square_payment_id: payment.id || checkout.square_payment_id,
+    })
+    return
+  }
+
+  const checkoutEvent = await loadCheckoutEvent(admin, checkout.event_id)
+  if (!checkoutEvent || checkoutEvent.status === 'cancelled') {
+    await markCheckout(admin, checkout.id, {
+      status: 'needs_review',
+      square_payment_id: payment.id,
     })
     return
   }

@@ -55,7 +55,13 @@ export default async function AdminEventsPage() {
       .order('created_at', { ascending: false })
       .limit(40)
 
-    const eventIds = [...new Set((needsReview ?? []).map((row) => row.event_id))]
+    const eventIds = [
+      ...new Set(
+        (needsReview ?? [])
+          .map((row) => row.event_id)
+          .filter((eventId): eventId is string => Boolean(eventId))
+      ),
+    ]
     const { data: reviewEvents } = eventIds.length
       ? await admin
           .from('events')
@@ -66,10 +72,10 @@ export default async function AdminEventsPage() {
       (reviewEvents ?? []).map((event) => [event.id, event])
     )
     for (const row of needsReview ?? []) {
-      const event = eventsById.get(row.event_id)
+      const event = row.event_id ? eventsById.get(row.event_id) : undefined
       reviewRows.push({
         id: row.id,
-        eventTitle: event?.title ?? 'Event',
+        eventTitle: event?.title ?? 'Deleted event',
         eventStartsAt: event?.starts_at ?? null,
         buyerKind: row.buyer_kind,
         expectedAmountCents: row.expected_amount_cents,

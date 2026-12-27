@@ -71,6 +71,8 @@ vi.mock('@/lib/supabase/admin', () => ({
         const empty = {
           eq: () => empty,
           lte: () => empty,
+          in: () => empty,
+          is: () => empty,
           then: (
             resolve: (value: { data: never[]; error: null }) => unknown
           ) => resolve({ data: [], error: null }),

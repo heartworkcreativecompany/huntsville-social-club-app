@@ -41,6 +41,8 @@ import {
   isMissingPaymentProviderColumnError,
   parseAdminEventPaymentProvider,
 } from '@/lib/event-payment-provider'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { deactivatePendingSquareCheckouts } from '@/lib/square/guest-hold-expiry'
 
 const EVENT_TYPES = new Set([
   'standard_event',
@@ -544,11 +546,27 @@ export async function updateEvent(input: {
   }
 
   const supabase = await createClient()
-  const { data: existing, error: loadError } = await supabase
+  const withProvider = await supabase
     .from('events')
-    .select('id, owner_id, event_type, status, visibility')
+    .select(
+      'id, owner_id, event_type, status, visibility, fee_cents, payment_provider'
+    )
     .eq('id', input.eventId)
     .single()
+
+  let existing = withProvider.data
+  let loadError = withProvider.error
+  if (loadError && isMissingPaymentProviderColumnError(loadError)) {
+    const fallback = await supabase
+      .from('events')
+      .select('id, owner_id, event_type, status, visibility, fee_cents')
+      .eq('id', input.eventId)
+      .single()
+    existing = fallback.data
+      ? { ...fallback.data, payment_provider: 'stripe' }
+      : null
+    loadError = fallback.error
+  }
 
   if (loadError || !existing) {
     return { error: loadError?.message ?? 'Event not found.' }
@@ -759,6 +777,26 @@ export async function updateEvent(input: {
     })
     if (sponsorResult.error) {
       return { error: `Event updated, but sponsors could not be saved: ${sponsorResult.error}` }
+    }
+  }
+
+  const nextFee =
+    canManageTypeAndFee && 'fee_cents' in feePatch
+      ? (feePatch.fee_cents ?? null)
+      : existing.fee_cents
+  const feeChanged =
+    canManageTypeAndFee && nextFee !== (existing.fee_cents ?? null)
+  const providerChanged =
+    Boolean(paymentProvider) &&
+    paymentProvider !== (existing.payment_provider ?? 'stripe')
+  const cancelledNow =
+    canManageTypeAndFee &&
+    status === 'cancelled' &&
+    existing.status !== 'cancelled'
+  if (feeChanged || providerChanged || cancelledNow) {
+    const admin = createAdminClient()
+    if (admin) {
+      await deactivatePendingSquareCheckouts(admin, { eventId: input.eventId })
     }
   }
 

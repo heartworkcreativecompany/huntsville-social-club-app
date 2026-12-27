@@ -1616,7 +1616,7 @@ export interface Database {
           square_payment_link_id: string | null
           square_payment_id: string | null
           buyer_kind: string
-          event_id: string
+          event_id: string | null
           user_id: string | null
           guest_registration_id: string | null
           expected_amount_cents: number
@@ -1627,6 +1627,7 @@ export interface Database {
           status: string
           expires_at: string | null
           paid_at: string | null
+          payment_link_deleted_at: string | null
           created_at: string
           updated_at: string
         }
@@ -1636,7 +1637,7 @@ export interface Database {
           square_payment_link_id?: string | null
           square_payment_id?: string | null
           buyer_kind: string
-          event_id: string
+          event_id?: string | null
           user_id?: string | null
           guest_registration_id?: string | null
           expected_amount_cents: number
@@ -1647,6 +1648,7 @@ export interface Database {
           status?: string
           expires_at?: string | null
           paid_at?: string | null
+          payment_link_deleted_at?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -1656,7 +1658,7 @@ export interface Database {
           square_payment_link_id?: string | null
           square_payment_id?: string | null
           buyer_kind?: string
-          event_id?: string
+          event_id?: string | null
           user_id?: string | null
           guest_registration_id?: string | null
           expected_amount_cents?: number
@@ -1667,6 +1669,7 @@ export interface Database {
           status?: string
           expires_at?: string | null
           paid_at?: string | null
+          payment_link_deleted_at?: string | null
           created_at?: string
           updated_at?: string
         }

@@ -1,18 +1,82 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/lib/database.types'
 import { deleteSquarePaymentLink } from '@/lib/square/client'
-import { isSquareCheckoutConfigured } from '@/lib/square/config'
+import { readSquareApiCredentials } from '@/lib/square/config'
 
 type AdminClient = SupabaseClient<Database>
 
 export async function deactivateSquarePaymentLinkIfPresent(
   paymentLinkId: string | null | undefined
-): Promise<void> {
-  if (!paymentLinkId || !isSquareCheckoutConfigured()) return
+): Promise<boolean> {
+  if (!paymentLinkId) return true
+  if (!readSquareApiCredentials()) return false
   try {
-    await deleteSquarePaymentLink(paymentLinkId)
+    const result = await deleteSquarePaymentLink(paymentLinkId)
+    return !('error' in result)
   } catch {
-    // Hold expiry still proceeds. Do not log provider details.
+    return false
+  }
+}
+
+async function markPaymentLinkDeleted(
+  admin: AdminClient,
+  checkoutId: string
+): Promise<void> {
+  await admin
+    .from('square_event_checkouts')
+    .update({
+      payment_link_deleted_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', checkoutId)
+}
+
+export async function deactivatePendingSquareCheckouts(
+  admin: AdminClient,
+  input: {
+    eventId: string
+    userId?: string
+    exceptCheckoutId?: string
+  }
+): Promise<void> {
+  let query = admin
+    .from('square_event_checkouts')
+    .select('id, square_payment_link_id, guest_registration_id, buyer_kind')
+    .eq('event_id', input.eventId)
+    .eq('status', 'pending')
+
+  if (input.userId) {
+    query = query.eq('buyer_kind', 'member').eq('user_id', input.userId)
+  }
+
+  const { data, error } = await query
+  if (error || !data?.length) return
+
+  const now = new Date().toISOString()
+  for (const row of data) {
+    if (input.exceptCheckoutId && row.id === input.exceptCheckoutId) continue
+    const deleted = await deactivateSquarePaymentLinkIfPresent(
+      row.square_payment_link_id
+    )
+    await admin
+      .from('square_event_checkouts')
+      .update({
+        status: 'superseded',
+        updated_at: now,
+        ...(deleted && row.square_payment_link_id
+          ? { payment_link_deleted_at: now }
+          : {}),
+      })
+      .eq('id', row.id)
+      .eq('status', 'pending')
+
+    if (row.guest_registration_id) {
+      await admin
+        .from('guest_event_registrations')
+        .update({ status: 'expired' })
+        .eq('id', row.guest_registration_id)
+        .eq('status', 'pending_payment')
+    }
   }
 }
 
@@ -33,23 +97,56 @@ export async function expireEndedSquareGuestHolds(
   }
 
   const { data, error } = await query
+  if (!error && data?.length) {
+    for (const row of data) {
+      if (row.guest_registration_id) {
+        await admin
+          .from('guest_event_registrations')
+          .update({ status: 'expired' })
+          .eq('id', row.guest_registration_id)
+          .eq('status', 'pending_payment')
+      }
+
+      const deleted = await deactivateSquarePaymentLinkIfPresent(
+        row.square_payment_link_id
+      )
+      if (!deleted) continue
+
+      await admin
+        .from('square_event_checkouts')
+        .update({
+          status: 'expired',
+          payment_link_deleted_at: now,
+          updated_at: now,
+        })
+        .eq('id', row.id)
+        .eq('status', 'pending')
+    }
+  }
+
+  await retryUndeletedSquarePaymentLinks(admin)
+}
+
+async function retryUndeletedSquarePaymentLinks(
+  admin: AdminClient
+): Promise<void> {
+  const { data, error } = await admin
+    .from('square_event_checkouts')
+    .select('id, square_payment_link_id')
+    .in('status', ['superseded', 'expired', 'failed'])
+    .is('payment_link_deleted_at', null)
+
   if (error || !data?.length) return
 
   for (const row of data) {
-    await deactivateSquarePaymentLinkIfPresent(row.square_payment_link_id)
-    await admin
-      .from('square_event_checkouts')
-      .update({ status: 'expired', updated_at: now })
-      .eq('id', row.id)
-      .eq('status', 'pending')
-
-    if (row.guest_registration_id) {
-      await admin
-        .from('guest_event_registrations')
-        .update({ status: 'expired' })
-        .eq('id', row.guest_registration_id)
-        .eq('status', 'pending_payment')
+    if (!row.square_payment_link_id) {
+      await markPaymentLinkDeleted(admin, row.id)
+      continue
     }
+    const deleted = await deactivateSquarePaymentLinkIfPresent(
+      row.square_payment_link_id
+    )
+    if (deleted) await markPaymentLinkDeleted(admin, row.id)
   }
 }
 
@@ -64,18 +161,21 @@ export async function releaseSquareGuestCheckout(
     .eq('status', 'pending')
     .maybeSingle()
 
-  if (data?.square_payment_link_id) {
-    await deactivateSquarePaymentLinkIfPresent(data.square_payment_link_id)
-  }
+  if (!data?.id) return
 
-  if (data?.id) {
-    await admin
-      .from('square_event_checkouts')
-      .update({
-        status: 'failed',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', data.id)
-      .eq('status', 'pending')
-  }
+  const deleted = await deactivateSquarePaymentLinkIfPresent(
+    data.square_payment_link_id
+  )
+
+  await admin
+    .from('square_event_checkouts')
+    .update({
+      status: 'failed',
+      updated_at: new Date().toISOString(),
+      ...(deleted && data.square_payment_link_id
+        ? { payment_link_deleted_at: new Date().toISOString() }
+        : {}),
+    })
+    .eq('id', data.id)
+    .eq('status', 'pending')
 }
