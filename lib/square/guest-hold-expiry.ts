@@ -5,6 +5,29 @@ import { readSquareApiCredentials } from '@/lib/square/config'
 
 type AdminClient = SupabaseClient<Database>
 
+export function isMissingSquareEventCheckoutsTableError(
+  error: { message?: string; code?: string; details?: string; hint?: string } | null | undefined
+): boolean {
+  if (!error) return false
+  if (error.code === '42P01' || error.code === 'PGRST205') {
+    const haystack = [error.message, error.details, error.hint]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+    return haystack.includes('square_event_checkouts') || error.code === '42P01'
+  }
+  const haystack = [error.message, error.details, error.hint]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
+  return (
+    haystack.includes('square_event_checkouts') &&
+    (haystack.includes('does not exist') ||
+      haystack.includes('schema cache') ||
+      haystack.includes('could not find'))
+  )
+}
+
 export async function deactivateSquarePaymentLinkIfPresent(
   paymentLinkId: string | null | undefined
 ): Promise<boolean> {
@@ -50,28 +73,33 @@ export async function deactivatePendingSquareCheckouts(
   }
 
   const { data, error } = await query
-  if (error) return { error: 'Could not load pending Square checkouts.' }
+  if (error) {
+    if (isMissingSquareEventCheckoutsTableError(error)) return {}
+    return { error: 'Could not load pending Square checkouts.' }
+  }
   if (!data?.length) return {}
 
   const now = new Date().toISOString()
   for (const row of data) {
     if (input.exceptCheckoutId && row.id === input.exceptCheckoutId) continue
-    const deleted = await deactivateSquarePaymentLinkIfPresent(
-      row.square_payment_link_id
-    )
     const { error: updateError } = await admin
       .from('square_event_checkouts')
       .update({
         status: 'superseded',
         updated_at: now,
-        ...(deleted && row.square_payment_link_id
-          ? { payment_link_deleted_at: now }
-          : {}),
       })
       .eq('id', row.id)
       .eq('status', 'pending')
     if (updateError) {
+      if (isMissingSquareEventCheckoutsTableError(updateError)) return {}
       return { error: 'Could not deactivate a pending Square checkout.' }
+    }
+
+    const deleted = await deactivateSquarePaymentLinkIfPresent(
+      row.square_payment_link_id
+    )
+    if (deleted && row.square_payment_link_id) {
+      await markPaymentLinkDeleted(admin, row.id)
     }
 
     if (row.guest_registration_id) {

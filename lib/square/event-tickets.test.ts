@@ -54,6 +54,14 @@ const db = vi.hoisted(() => {
     },
     eventMissing: false,
     eventLookupError: null as { message: string } | null,
+    checkoutQueryError: null as {
+      message: string
+      code?: string
+    } | null,
+    checkoutUpdateError: null as {
+      message: string
+      code?: string
+    } | null,
     checkouts: [] as Record<string, unknown>[],
     attendees: [] as Record<string, unknown>[],
     guests: [] as Record<string, unknown>[],
@@ -206,29 +214,35 @@ vi.mock('@/lib/supabase/admin', () => ({
             return updateChain
           }
           const applyUpdate = () => {
+            if (table === 'square_event_checkouts' && db.checkoutUpdateError) {
+              return {
+                error: db.checkoutUpdateError,
+                matched: [] as Record<string, unknown>[],
+              }
+            }
             const matched = rowsFor().filter((row) => matches(row, filters))
             for (const row of matched) Object.assign(row, payload)
-            return matched
+            return { error: null, matched }
           }
           updateChain.select = () => ({
             maybeSingle: async () => {
-              const matched = applyUpdate()
-              return { data: matched[0] ?? null, error: null }
+              const result = applyUpdate()
+              return { data: result.matched[0] ?? null, error: result.error }
             },
             then: undefined,
           })
           updateChain.then = (
             resolve: (value: {
-              error: null
+              error: { message: string; code?: string } | null
               count: number
               data: unknown[]
             }) => unknown
           ) => {
-            const matched = applyUpdate()
+            const result = applyUpdate()
             return resolve({
-              error: null,
-              count: matched.length,
-              data: matched,
+              error: result.error,
+              count: result.matched.length,
+              data: result.matched,
             })
           }
           return updateChain
@@ -263,12 +277,16 @@ vi.mock('@/lib/supabase/admin', () => ({
         api.then = (
           resolve: (value: {
             data: Record<string, unknown>[]
-            error: null
+            error: { message: string; code?: string } | null
           }) => unknown
         ) =>
           resolve({
-            data: rowsFor().filter((row) => matches(row, filters)),
-            error: null,
+            data:
+              table === 'square_event_checkouts' && db.checkoutQueryError
+                ? []
+                : rowsFor().filter((row) => matches(row, filters)),
+            error:
+              table === 'square_event_checkouts' ? db.checkoutQueryError : null,
           })
         return api
       },
@@ -322,6 +340,8 @@ describe('Square community event tickets', () => {
     db.event.status = 'published'
     db.eventMissing = false
     db.eventLookupError = null
+    db.checkoutQueryError = null
+    db.checkoutUpdateError = null
     db.checkouts = []
     db.attendees = []
     db.guests = []
@@ -1230,5 +1250,70 @@ describe('Square community event tickets', () => {
     )
     expect(sql).toContain('square_order_id text,')
     expect(sql).not.toContain('square_order_id text not null')
+  })
+
+  it('marks a checkout superseded before deleting its Square link', async () => {
+    enableSquare()
+    db.checkouts.push({
+      id: CHECKOUT_ID,
+      buyer_kind: 'member',
+      user_id: USER_ID,
+      event_id: EVENT_ID,
+      status: 'pending',
+      square_payment_link_id: LINK_ID,
+      checkout_url: 'https://square.link/u/existing',
+      payment_link_deleted_at: null,
+    })
+    squareFetch.mockImplementation(async (_url: string, init?: { method?: string }) => {
+      if (init?.method === 'DELETE') {
+        expect(db.checkouts[0]?.status).toBe('superseded')
+        return { ok: false, status: 500, json: async () => ({}) }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    })
+    const { deactivatePendingSquareCheckouts } = await import(
+      '@/lib/square/guest-hold-expiry'
+    )
+    const admin = (await import('@/lib/supabase/admin')).createAdminClient() as never
+    await expect(
+      deactivatePendingSquareCheckouts(admin, { eventId: EVENT_ID })
+    ).resolves.toEqual({})
+    expect(db.checkouts[0]?.status).toBe('superseded')
+    expect(db.checkouts[0]?.payment_link_deleted_at).toBeNull()
+
+    db.checkouts[0]!.status = 'pending'
+    db.checkoutUpdateError = { message: 'update failed' }
+    squareFetch.mockClear()
+    await expect(
+      deactivatePendingSquareCheckouts(admin, { eventId: EVENT_ID })
+    ).resolves.toEqual({
+      error: 'Could not deactivate a pending Square checkout.',
+    })
+    expect(db.checkouts[0]?.status).toBe('pending')
+    expect(squareFetch).not.toHaveBeenCalled()
+  })
+
+  it('treats a missing Square checkout table as nothing to deactivate', async () => {
+    enableSquare()
+    const { deactivatePendingSquareCheckouts } = await import(
+      '@/lib/square/guest-hold-expiry'
+    )
+    const admin = (await import('@/lib/supabase/admin')).createAdminClient() as never
+
+    db.checkoutQueryError = {
+      code: 'PGRST205',
+      message:
+        "Could not find the table 'public.square_event_checkouts' in the schema cache",
+    }
+    await expect(
+      deactivatePendingSquareCheckouts(admin, { eventId: EVENT_ID })
+    ).resolves.toEqual({})
+
+    db.checkoutQueryError = { message: 'connection failed' }
+    await expect(
+      deactivatePendingSquareCheckouts(admin, { eventId: EVENT_ID })
+    ).resolves.toEqual({
+      error: 'Could not load pending Square checkouts.',
+    })
   })
 })
