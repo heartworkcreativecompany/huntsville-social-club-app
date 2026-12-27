@@ -42,7 +42,7 @@ export type SquareWebhookEvent = {
 
 type CheckoutRow = {
   id: string
-  square_order_id: string
+  square_order_id: string | null
   square_payment_id: string | null
   buyer_kind: string
   event_id: string | null
@@ -119,27 +119,50 @@ function paymentMatchesCheckout(
 async function markCheckout(
   admin: AdminClient,
   checkoutId: string,
+  fromStatus: string,
   patch: Record<string, unknown>
-) {
-  const { error } = await admin
+): Promise<boolean> {
+  const { data, error } = await admin
     .from('square_event_checkouts')
     .update({ ...patch, updated_at: new Date().toISOString() })
     .eq('id', checkoutId)
+    .eq('status', fromStatus)
+    .select('id')
+    .maybeSingle()
   if (error) throw new Error('checkout_update_failed')
+  return Boolean(data?.id)
 }
 
 async function loadCheckoutEvent(
   admin: AdminClient,
   eventId: string | null
-): Promise<{ attendance_max: number | null; status: string } | null> {
+): Promise<{
+  attendance_max: number | null
+  status: string
+  payment_provider: string | null
+  fee_cents: number | null
+} | null> {
   if (!eventId) return null
   const { data, error } = await admin
     .from('events')
-    .select('attendance_max, status')
+    .select('attendance_max, status, payment_provider, fee_cents')
     .eq('id', eventId)
     .maybeSingle()
   if (error) throw new Error('event_load_failed')
   return data
+}
+
+async function reloadCheckoutStatus(
+  admin: AdminClient,
+  checkoutId: string
+): Promise<string | null> {
+  const { data, error } = await admin
+    .from('square_event_checkouts')
+    .select('status')
+    .eq('id', checkoutId)
+    .maybeSingle()
+  if (error) throw new Error('checkout_load_failed')
+  return data?.status ?? null
 }
 
 async function eventIsFull(
@@ -161,10 +184,6 @@ function guestHoldHasEnded(row: {
   if (row.status === 'expired') return true
   if (row.status !== 'pending_payment' || !row.expires_at) return false
   return Date.parse(row.expires_at) <= Date.now()
-}
-
-function checkoutCannotIssueTicket(status: string): boolean {
-  return status === 'superseded' || status === 'failed'
 }
 
 async function confirmMemberSquareTicket(
@@ -421,25 +440,47 @@ export async function applySquarePaymentWebhook(
     return
   }
 
-  if (
-    checkoutCannotIssueTicket(checkout.status) ||
-    !checkout.event_id ||
-    !payment.id ||
-    !paymentMatchesCheckout(payment, checkout, config.locationId)
-  ) {
-    await markCheckout(admin, checkout.id, {
+  if (checkout.status !== 'pending') {
+    await markCheckout(admin, checkout.id, checkout.status, {
       status: 'needs_review',
       square_payment_id: payment.id || checkout.square_payment_id,
     })
     return
   }
 
-  const checkoutEvent = await loadCheckoutEvent(admin, checkout.event_id)
-  if (!checkoutEvent || checkoutEvent.status === 'cancelled') {
-    await markCheckout(admin, checkout.id, {
+  const checkoutEvent = checkout.event_id
+    ? await loadCheckoutEvent(admin, checkout.event_id)
+    : null
+  const currentFee = checkoutEvent?.fee_cents ?? null
+  if (
+    !checkout.event_id ||
+    !payment.id ||
+    !paymentMatchesCheckout(payment, checkout, config.locationId) ||
+    !checkoutEvent ||
+    checkoutEvent.status === 'cancelled' ||
+    checkoutEvent.payment_provider !== 'square' ||
+    currentFee == null ||
+    payment.amountCents !== currentFee ||
+    checkout.expected_amount_cents !== currentFee
+  ) {
+    await markCheckout(admin, checkout.id, 'pending', {
       status: 'needs_review',
-      square_payment_id: payment.id,
+      square_payment_id: payment.id || checkout.square_payment_id,
     })
+    return
+  }
+
+  const latestStatus = await reloadCheckoutStatus(admin, checkout.id)
+  if (latestStatus === 'paid' || latestStatus === 'needs_review') {
+    return
+  }
+  if (latestStatus !== 'pending') {
+    if (latestStatus) {
+      await markCheckout(admin, checkout.id, latestStatus, {
+        status: 'needs_review',
+        square_payment_id: payment.id,
+      })
+    }
     return
   }
 
@@ -449,14 +490,14 @@ export async function applySquarePaymentWebhook(
       : await confirmMemberSquareTicket(admin, checkout, payment)
 
   if (result === 'needs_review') {
-    await markCheckout(admin, checkout.id, {
+    await markCheckout(admin, checkout.id, 'pending', {
       status: 'needs_review',
       square_payment_id: payment.id,
     })
     return
   }
 
-  await markCheckout(admin, checkout.id, {
+  await markCheckout(admin, checkout.id, 'pending', {
     status: 'paid',
     square_payment_id: payment.id,
     paid_at: new Date().toISOString(),

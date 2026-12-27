@@ -38,7 +38,7 @@ export async function deactivatePendingSquareCheckouts(
     userId?: string
     exceptCheckoutId?: string
   }
-): Promise<void> {
+): Promise<{ error?: string }> {
   let query = admin
     .from('square_event_checkouts')
     .select('id, square_payment_link_id, guest_registration_id, buyer_kind')
@@ -50,7 +50,8 @@ export async function deactivatePendingSquareCheckouts(
   }
 
   const { data, error } = await query
-  if (error || !data?.length) return
+  if (error) return { error: 'Could not load pending Square checkouts.' }
+  if (!data?.length) return {}
 
   const now = new Date().toISOString()
   for (const row of data) {
@@ -58,7 +59,7 @@ export async function deactivatePendingSquareCheckouts(
     const deleted = await deactivateSquarePaymentLinkIfPresent(
       row.square_payment_link_id
     )
-    await admin
+    const { error: updateError } = await admin
       .from('square_event_checkouts')
       .update({
         status: 'superseded',
@@ -69,15 +70,23 @@ export async function deactivatePendingSquareCheckouts(
       })
       .eq('id', row.id)
       .eq('status', 'pending')
+    if (updateError) {
+      return { error: 'Could not deactivate a pending Square checkout.' }
+    }
 
     if (row.guest_registration_id) {
-      await admin
+      const { error: guestError } = await admin
         .from('guest_event_registrations')
         .update({ status: 'expired' })
         .eq('id', row.guest_registration_id)
         .eq('status', 'pending_payment')
+      if (guestError) {
+        return { error: 'Could not release a pending guest hold.' }
+      }
     }
   }
+
+  return {}
 }
 
 export async function expireEndedSquareGuestHolds(

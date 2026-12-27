@@ -52,7 +52,7 @@ revoke all on function public.events_enforce_payment_provider_admin() from authe
 
 create table if not exists public.square_event_checkouts (
   id uuid primary key default gen_random_uuid(),
-  square_order_id text not null,
+  square_order_id text,
   square_payment_link_id text,
   square_payment_id text,
   buyer_kind text not null,

@@ -10,10 +10,7 @@ import {
   readSquareRuntimeConfig,
   shouldUseSquareEventCheckout,
 } from '@/lib/square/config'
-import {
-  createSquarePaymentLink,
-  retrieveSquarePaymentLink,
-} from '@/lib/square/client'
+import { createSquarePaymentLink } from '@/lib/square/client'
 import {
   deactivatePendingSquareCheckouts,
   deactivateSquarePaymentLinkIfPresent,
@@ -24,8 +21,20 @@ import {
 const CANONICAL_MARKETING_ORIGIN = 'https://huntsvillesocialclub.com'
 const HOLD_MINUTES = 30
 const CHECKOUT_START_ERROR = 'Could not start event fee checkout.'
+export const CHECKOUT_OPENING_MESSAGE =
+  'Checkout is opening, please try again.'
+export const MEMBER_CHECKOUT_CLAIM_TIMEOUT_MS = 15_000
 
 type AdminClient = SupabaseClient<Database>
+
+type PendingMemberCheckout = {
+  id: string
+  status: string
+  checkout_url: string | null
+  expected_amount_cents: number
+  created_at: string
+  idempotency_key: string
+}
 
 function guestCheckoutOrigin(): string {
   const origin = marketingOrigin().replace(/\/$/, '')
@@ -79,11 +88,11 @@ export async function loadEventPaymentProvider(
 async function pendingMemberCheckout(
   admin: AdminClient,
   input: { userId: string; eventId: string }
-) {
+): Promise<PendingMemberCheckout | null> {
   const { data } = await admin
     .from('square_event_checkouts')
     .select(
-      'id, status, checkout_url, square_payment_link_id, expected_amount_cents'
+      'id, status, checkout_url, expected_amount_cents, created_at, idempotency_key'
     )
     .eq('buyer_kind', 'member')
     .eq('user_id', input.userId)
@@ -95,49 +104,42 @@ async function pendingMemberCheckout(
   return data
 }
 
-async function reuseValidMemberCheckout(
-  admin: AdminClient,
-  input: { userId: string; eventId: string; amountCents: number }
-): Promise<{ url: string; checkoutId: string } | null> {
-  const data = await pendingMemberCheckout(admin, input)
-  if (!data || data.status !== 'pending') return null
-  if (data.expected_amount_cents !== input.amountCents) return null
-
-  if (data.square_payment_link_id) {
-    const retrieved = await retrieveSquarePaymentLink(data.square_payment_link_id)
-    if ('error' in retrieved) return null
-    if (!data.checkout_url) {
-      await admin
-        .from('square_event_checkouts')
-        .update({
-          checkout_url: retrieved.url,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', data.id)
-        .eq('status', 'pending')
-    }
-    return { url: data.checkout_url || retrieved.url, checkoutId: data.id }
-  }
-
-  if (data.checkout_url) {
-    return { url: data.checkout_url, checkoutId: data.id }
-  }
-  return null
+function claimIsFresh(createdAt: string): boolean {
+  const created = Date.parse(createdAt)
+  if (!Number.isFinite(created)) return true
+  return Date.now() - created < MEMBER_CHECKOUT_CLAIM_TIMEOUT_MS
 }
 
-async function pendingCheckoutUrl(
+async function failTimedOutClaim(
   admin: AdminClient,
   checkoutId: string
-): Promise<{ url: string; checkoutId: string } | null> {
-  const { data } = await admin
+): Promise<boolean> {
+  const { data, error } = await admin
     .from('square_event_checkouts')
-    .select('id, status, checkout_url')
+    .update({
+      status: 'failed',
+      updated_at: new Date().toISOString(),
+    })
     .eq('id', checkoutId)
+    .eq('status', 'pending')
+    .is('checkout_url', null)
+    .select('id')
     .maybeSingle()
-  if (data?.status === 'pending' && data.checkout_url) {
-    return { url: data.checkout_url, checkoutId: data.id }
-  }
-  return null
+  return !error && Boolean(data?.id)
+}
+
+async function markClaimFailed(
+  admin: AdminClient,
+  checkoutId: string
+): Promise<void> {
+  await admin
+    .from('square_event_checkouts')
+    .update({
+      status: 'failed',
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', checkoutId)
+    .eq('status', 'pending')
 }
 
 export async function createMemberSquareEventCheckout(input: {
@@ -162,33 +164,92 @@ export async function createMemberSquareEventCheckout(input: {
     return { error: 'This event does not have a registration fee configured.' }
   }
 
-  const reused = await reuseValidMemberCheckout(admin, {
+  const pending = await pendingMemberCheckout(admin, {
     userId: input.userId,
     eventId: input.eventId,
-    amountCents: feeCents,
   })
-  if (reused) {
-    return { url: reused.url, sessionId: reused.checkoutId, provider: 'square' }
+  if (
+    pending?.checkout_url &&
+    pending.expected_amount_cents === feeCents
+  ) {
+    return {
+      url: pending.checkout_url,
+      sessionId: pending.id,
+      provider: 'square',
+    }
   }
 
-  await deactivatePendingSquareCheckouts(admin, {
-    eventId: input.eventId,
-    userId: input.userId,
-  })
-
-  const raced = await reuseValidMemberCheckout(admin, {
-    userId: input.userId,
-    eventId: input.eventId,
-    amountCents: feeCents,
-  })
-  if (raced) {
-    return { url: raced.url, sessionId: raced.checkoutId, provider: 'square' }
+  if (pending?.checkout_url) {
+    const deactivated = await deactivatePendingSquareCheckouts(admin, {
+      eventId: input.eventId,
+      userId: input.userId,
+    })
+    if (deactivated.error) return { error: CHECKOUT_START_ERROR }
+  } else if (pending && !pending.checkout_url) {
+    if (claimIsFresh(pending.created_at)) {
+      return { error: CHECKOUT_OPENING_MESSAGE }
+    }
+    const replaced = await failTimedOutClaim(admin, pending.id)
+    if (!replaced) {
+      const current = await pendingMemberCheckout(admin, {
+        userId: input.userId,
+        eventId: input.eventId,
+      })
+      if (
+        current?.checkout_url &&
+        current.expected_amount_cents === feeCents
+      ) {
+        return {
+          url: current.checkout_url,
+          sessionId: current.id,
+          provider: 'square',
+        }
+      }
+      return { error: CHECKOUT_OPENING_MESSAGE }
+    }
   }
 
   const config = readSquareRuntimeConfig()
   if (!config) return { error: CHECKOUT_START_ERROR }
 
   const idempotencyKey = randomUUID()
+  const claimed = await admin
+    .from('square_event_checkouts')
+    .insert({
+      square_order_id: null,
+      square_payment_link_id: null,
+      buyer_kind: 'member',
+      event_id: input.eventId,
+      user_id: input.userId,
+      expected_amount_cents: feeCents,
+      currency: 'USD',
+      location_id: config.locationId,
+      checkout_url: null,
+      idempotency_key: idempotencyKey,
+      status: 'pending',
+    })
+    .select('id')
+    .maybeSingle()
+
+  if (claimed.error || !claimed.data?.id) {
+    const existing = await pendingMemberCheckout(admin, {
+      userId: input.userId,
+      eventId: input.eventId,
+    })
+    if (
+      existing?.checkout_url &&
+      existing.expected_amount_cents === feeCents
+    ) {
+      return {
+        url: existing.checkout_url,
+        sessionId: existing.id,
+        provider: 'square',
+      }
+    }
+    return { error: CHECKOUT_OPENING_MESSAGE }
+  }
+
+  const claimId = claimed.data.id
   const created = await createSquarePaymentLink({
     idempotencyKey,
     title: event.title?.trim() || 'Event registration',
@@ -197,66 +258,32 @@ export async function createMemberSquareEventCheckout(input: {
     buyerEmail: input.email,
   })
   if ('error' in created) {
+    await markClaimFailed(admin, claimId)
     return { error: CHECKOUT_START_ERROR }
   }
 
-  const inserted = await admin
+  const saved = await admin
     .from('square_event_checkouts')
-    .insert({
+    .update({
       square_order_id: created.orderId,
       square_payment_link_id: created.id,
-      buyer_kind: 'member',
-      event_id: input.eventId,
-      user_id: input.userId,
-      expected_amount_cents: feeCents,
-      currency: 'USD',
-      location_id: config.locationId,
       checkout_url: created.url,
-      idempotency_key: idempotencyKey,
-      status: 'pending',
+      updated_at: new Date().toISOString(),
     })
+    .eq('id', claimId)
+    .eq('status', 'pending')
+    .is('checkout_url', null)
     .select('id')
     .maybeSingle()
 
-  if (inserted.error || !inserted.data?.id) {
-    const existingPending = await pendingMemberCheckout(admin, {
-      userId: input.userId,
-      eventId: input.eventId,
-    })
-    if (existingPending?.id) {
-      const reusedPending = await pendingCheckoutUrl(admin, existingPending.id)
-      if (reusedPending) {
-        await deactivateSquarePaymentLinkIfPresent(created.id)
-        return {
-          url: reusedPending.url,
-          sessionId: reusedPending.checkoutId,
-          provider: 'square',
-        }
-      }
-    }
-
-    const existingOrder = await admin
-      .from('square_event_checkouts')
-      .select('id, status, checkout_url')
-      .eq('square_order_id', created.orderId)
-      .maybeSingle()
-    if (
-      existingOrder.data?.status === 'pending' &&
-      existingOrder.data.checkout_url
-    ) {
-      return {
-        url: existingOrder.data.checkout_url,
-        sessionId: existingOrder.data.id,
-        provider: 'square',
-      }
-    }
+  if (saved.error || !saved.data?.id) {
     await deactivateSquarePaymentLinkIfPresent(created.id)
     return { error: CHECKOUT_START_ERROR }
   }
 
   return {
     url: created.url,
-    sessionId: inserted.data.id,
+    sessionId: claimId,
     provider: 'square',
   }
 }

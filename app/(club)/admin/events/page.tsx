@@ -79,7 +79,7 @@ export default async function AdminEventsPage() {
         eventStartsAt: event?.starts_at ?? null,
         buyerKind: row.buyer_kind,
         expectedAmountCents: row.expected_amount_cents,
-        squareOrderId: row.square_order_id,
+        squareOrderId: row.square_order_id ?? 'No Square order yet',
         createdAt: row.created_at,
       })
     }

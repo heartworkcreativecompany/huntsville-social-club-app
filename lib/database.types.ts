@@ -1612,7 +1612,7 @@ export interface Database {
       square_event_checkouts: {
         Row: {
           id: string
-          square_order_id: string
+          square_order_id: string | null
           square_payment_link_id: string | null
           square_payment_id: string | null
           buyer_kind: string
@@ -1633,7 +1633,7 @@ export interface Database {
         }
         Insert: {
           id?: string
-          square_order_id: string
+          square_order_id?: string | null
           square_payment_link_id?: string | null
           square_payment_id?: string | null
           buyer_kind: string
@@ -1654,7 +1654,7 @@ export interface Database {
         }
         Update: {
           id?: string
-          square_order_id?: string
+          square_order_id?: string | null
           square_payment_link_id?: string | null
           square_payment_id?: string | null
           buyer_kind?: string

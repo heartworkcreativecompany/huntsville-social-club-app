@@ -236,6 +236,42 @@ async function persistAdminPaymentProvider(
   return {}
 }
 
+async function deactivateSquareCheckoutsAfterEventSave(input: {
+  existing: {
+    id: string
+    fee_cents?: number | null
+    payment_provider?: string | null
+    status: string
+  }
+  canManageTypeAndFee: boolean
+  feePatch: Record<string, number | string | null>
+  paymentProvider?: 'stripe' | 'square'
+  status: string
+  eventId?: string
+}): Promise<{ error?: string }> {
+  const eventId = input.eventId ?? input.existing.id
+  const nextFee =
+    input.canManageTypeAndFee && 'fee_cents' in input.feePatch
+      ? (input.feePatch.fee_cents ?? null)
+      : input.existing.fee_cents
+  const feeChanged =
+    input.canManageTypeAndFee && nextFee !== (input.existing.fee_cents ?? null)
+  const providerChanged =
+    Boolean(input.paymentProvider) &&
+    input.paymentProvider !== (input.existing.payment_provider ?? 'stripe')
+  const cancelledNow =
+    input.canManageTypeAndFee &&
+    input.status === 'cancelled' &&
+    input.existing.status !== 'cancelled'
+  if (!feeChanged && !providerChanged && !cancelledNow) return {}
+
+  const admin = createAdminClient()
+  if (!admin) {
+    return { error: 'Could not deactivate pending Square checkouts.' }
+  }
+  return deactivatePendingSquareCheckouts(admin, { eventId })
+}
+
 export async function createEvent(input: {
   title: string
   location: string
@@ -741,7 +777,18 @@ export async function updateEvent(input: {
         input.eventId,
         input.paymentProvider
       )
-      if (savedProvider.error) return { error: savedProvider.error }
+      if (savedProvider.error) {
+        const deactivated = await deactivateSquareCheckoutsAfterEventSave({
+          existing,
+          canManageTypeAndFee,
+          feePatch,
+          paymentProvider,
+          status,
+          eventId: input.eventId,
+        })
+        if (deactivated.error) return { error: deactivated.error }
+        return { error: savedProvider.error }
+      }
     }
   } else {
     let updateAttempt: Record<string, unknown> = updatePayload
@@ -770,6 +817,16 @@ export async function updateEvent(input: {
     }
   }
 
+  const deactivated = await deactivateSquareCheckoutsAfterEventSave({
+    existing,
+    canManageTypeAndFee,
+    feePatch,
+    paymentProvider,
+    status,
+    eventId: input.eventId,
+  })
+  if (deactivated.error) return { error: deactivated.error }
+
   if (isAdmin && input.sponsorIds !== undefined) {
     const sponsorResult = await replaceEventSponsors(supabase, {
       eventId: input.eventId,
@@ -777,26 +834,6 @@ export async function updateEvent(input: {
     })
     if (sponsorResult.error) {
       return { error: `Event updated, but sponsors could not be saved: ${sponsorResult.error}` }
-    }
-  }
-
-  const nextFee =
-    canManageTypeAndFee && 'fee_cents' in feePatch
-      ? (feePatch.fee_cents ?? null)
-      : existing.fee_cents
-  const feeChanged =
-    canManageTypeAndFee && nextFee !== (existing.fee_cents ?? null)
-  const providerChanged =
-    Boolean(paymentProvider) &&
-    paymentProvider !== (existing.payment_provider ?? 'stripe')
-  const cancelledNow =
-    canManageTypeAndFee &&
-    status === 'cancelled' &&
-    existing.status !== 'cancelled'
-  if (feeChanged || providerChanged || cancelledNow) {
-    const admin = createAdminClient()
-    if (admin) {
-      await deactivatePendingSquareCheckouts(admin, { eventId: input.eventId })
     }
   }
 

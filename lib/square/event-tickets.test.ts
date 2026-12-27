@@ -151,7 +151,8 @@ vi.mock('@/lib/supabase/admin', () => ({
             const keyClash = db.checkouts.some(
               (row) =>
                 row.idempotency_key === payload.idempotency_key ||
-                row.square_order_id === payload.square_order_id
+                (payload.square_order_id != null &&
+                  row.square_order_id === payload.square_order_id)
             )
             if (pendingMemberClash || keyClash) {
               insertError = { message: 'duplicate', code: '23505' }
@@ -164,6 +165,8 @@ vi.mock('@/lib/supabase/admin', () => ({
                 id: insertedId,
                 status: 'pending',
                 payment_link_deleted_at: null,
+                created_at: new Date().toISOString(),
+                checkout_url: null,
                 ...payload,
               })
             }
@@ -198,7 +201,20 @@ vi.mock('@/lib/supabase/admin', () => ({
             filters.push({ op: 'in', column, value })
             return updateChain
           }
+          updateChain.is = (column: string, value: unknown) => {
+            filters.push({ op: 'is', column, value })
+            return updateChain
+          }
+          const applyUpdate = () => {
+            const matched = rowsFor().filter((row) => matches(row, filters))
+            for (const row of matched) Object.assign(row, payload)
+            return matched
+          }
           updateChain.select = () => ({
+            maybeSingle: async () => {
+              const matched = applyUpdate()
+              return { data: matched[0] ?? null, error: null }
+            },
             then: undefined,
           })
           updateChain.then = (
@@ -208,13 +224,11 @@ vi.mock('@/lib/supabase/admin', () => ({
               data: unknown[]
             }) => unknown
           ) => {
-            for (const row of rowsFor()) {
-              if (matches(row, filters)) Object.assign(row, payload)
-            }
+            const matched = applyUpdate()
             return resolve({
               error: null,
-              count: 1,
-              data: rowsFor().filter((row) => matches(row, filters)),
+              count: matched.length,
+              data: matched,
             })
           }
           return updateChain
@@ -437,9 +451,7 @@ describe('Square community event tickets', () => {
       email: 'member@example.com',
     })
     expect(result).toMatchObject({ url: 'https://square.link/u/existing' })
-    expect(
-      squareFetch.mock.calls.some((call) => call[1]?.method === 'POST')
-    ).toBe(false)
+    expect(squareFetch).not.toHaveBeenCalled()
   })
 
   it('issues member and guest tickets only after a matching COMPLETED payment', async () => {
@@ -757,8 +769,18 @@ describe('Square community event tickets', () => {
         email: 'member@example.com',
       }),
     ])
-    expect(left).toMatchObject({ url: 'https://square.link/u/open' })
-    expect(right).toMatchObject({ url: 'https://square.link/u/open' })
+    for (const result of [left, right]) {
+      if ('url' in result) {
+        expect(result.url).toBe('https://square.link/u/open')
+      } else {
+        expect(result.error).toBe('Checkout is opening, please try again.')
+      }
+    }
+    expect(
+      [left, right].some(
+        (result) => 'url' in result && result.url === 'https://square.link/u/open'
+      )
+    ).toBe(true)
     expect(db.checkouts.filter((row) => row.status === 'pending')).toHaveLength(1)
   })
 
@@ -826,7 +848,7 @@ describe('Square community event tickets', () => {
       'utf8'
     )
     expect(actions).toContain('deactivatePendingSquareCheckouts')
-    expect(actions).toContain('feeChanged || providerChanged || cancelledNow')
+    expect(actions).toContain('deactivateSquareCheckoutsAfterEventSave')
   })
 
   it('checks capacity after a guest hold expires even if status is still pending_payment', async () => {
@@ -998,5 +1020,215 @@ describe('Square community event tickets', () => {
       'utf8'
     )
     expect(adminPage).toContain("event?.title ?? 'Deleted event'")
+  })
+
+  it('claims a pending member row before calling Square and handles two simultaneous clicks', async () => {
+    enableSquare()
+    const { createMemberSquareEventCheckout, CHECKOUT_OPENING_MESSAGE } =
+      await import('@/lib/square/event-ticket-checkout')
+    const [left, right] = await Promise.all([
+      createMemberSquareEventCheckout({
+        eventId: EVENT_ID,
+        userId: USER_ID,
+        email: 'member@example.com',
+      }),
+      createMemberSquareEventCheckout({
+        eventId: EVENT_ID,
+        userId: USER_ID,
+        email: 'member@example.com',
+      }),
+    ])
+    const results = [left, right]
+    expect(
+      results.some((result) => 'url' in result && result.url === 'https://square.link/u/test')
+    ).toBe(true)
+    for (const result of results) {
+      if ('url' in result) {
+        expect(result.url).toBe('https://square.link/u/test')
+      } else {
+        expect(result.error).toBe(CHECKOUT_OPENING_MESSAGE)
+      }
+    }
+    expect(db.checkouts.filter((row) => row.status === 'pending')).toHaveLength(1)
+    expect(
+      squareFetch.mock.calls.filter((call) => call[1]?.method === 'POST')
+    ).toHaveLength(1)
+    expect(db.checkouts[0]?.square_order_id).toBe(ORDER_ID)
+
+    db.checkouts = [
+      {
+        id: CHECKOUT_ID,
+        buyer_kind: 'member',
+        user_id: USER_ID,
+        event_id: EVENT_ID,
+        expected_amount_cents: 2500,
+        status: 'pending',
+        checkout_url: null,
+        created_at: new Date(Date.now() - 60_000).toISOString(),
+        idempotency_key: 'stale-claim',
+        square_order_id: null,
+      },
+    ]
+    squareFetch.mockClear()
+    const replaced = await createMemberSquareEventCheckout({
+      eventId: EVENT_ID,
+      userId: USER_ID,
+      email: 'member@example.com',
+    })
+    expect(replaced).toMatchObject({ url: 'https://square.link/u/test' })
+    expect(db.checkouts.some((row) => row.status === 'failed')).toBe(true)
+
+    let releaseFetch: (() => void) | undefined
+    const fetchGate = new Promise<void>((resolve) => {
+      releaseFetch = resolve
+    })
+    db.checkouts = []
+    squareFetch.mockImplementation(async (_url: string, init?: { method?: string }) => {
+      if (init?.method === 'DELETE') {
+        return { ok: true, status: 200, json: async () => ({ id: LINK_ID }) }
+      }
+      await fetchGate
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          payment_link: {
+            id: LINK_ID,
+            order_id: ORDER_ID,
+            url: 'https://square.link/u/late',
+          },
+        }),
+      }
+    })
+    const slow = createMemberSquareEventCheckout({
+      eventId: EVENT_ID,
+      userId: USER_ID,
+      email: 'member@example.com',
+    })
+    await vi.waitFor(() => {
+      expect(db.checkouts.some((row) => row.status === 'pending')).toBe(true)
+    })
+    db.checkouts[0]!.status = 'failed'
+    releaseFetch?.()
+    await expect(slow).resolves.toEqual({
+      error: 'Could not start event fee checkout.',
+    })
+    expect(
+      squareFetch.mock.calls.some((call) => call[1]?.method === 'DELETE')
+    ).toBe(true)
+  })
+
+  it('reuses a stored member checkout URL without looking the link up in Square', async () => {
+    enableSquare()
+    db.checkouts.push({
+      id: CHECKOUT_ID,
+      buyer_kind: 'member',
+      user_id: USER_ID,
+      event_id: EVENT_ID,
+      expected_amount_cents: 2500,
+      status: 'pending',
+      checkout_url: 'https://square.link/u/stored',
+      square_payment_link_id: LINK_ID,
+      created_at: new Date().toISOString(),
+    })
+    const { createMemberSquareEventCheckout } = await import(
+      '@/lib/square/event-ticket-checkout'
+    )
+    const result = await createMemberSquareEventCheckout({
+      eventId: EVENT_ID,
+      userId: USER_ID,
+      email: 'member@example.com',
+    })
+    expect(result).toMatchObject({ url: 'https://square.link/u/stored' })
+    expect(squareFetch).not.toHaveBeenCalled()
+    const checkoutSource = readFileSync(
+      resolve(process.cwd(), 'lib/square/event-ticket-checkout.ts'),
+      'utf8'
+    )
+    expect(checkoutSource).not.toContain('retrieveSquarePaymentLink')
+    expect(checkoutSource).not.toContain('existingOrder')
+  })
+
+  it('lets the webhook refuse a stale checkout and never overwrite superseded with paid', async () => {
+    enableSquare()
+    const { applySquarePaymentWebhook, parseSquareWebhookEvent } = await import(
+      '@/lib/square/event-ticket-webhook'
+    )
+    const admin = (await import('@/lib/supabase/admin')).createAdminClient() as never
+    db.checkouts.push({
+      id: CHECKOUT_ID,
+      square_order_id: ORDER_ID,
+      buyer_kind: 'member',
+      event_id: EVENT_ID,
+      user_id: USER_ID,
+      guest_registration_id: null,
+      expected_amount_cents: 2500,
+      currency: 'USD',
+      location_id: LOCATION_ID,
+      status: 'pending',
+    })
+
+    db.event.fee_cents = 3000
+    await applySquarePaymentWebhook(
+      admin,
+      parseSquareWebhookEvent(JSON.parse(paymentBody()))!
+    )
+    expect(ticketMail.confirmEventAdmission).not.toHaveBeenCalled()
+    expect(db.checkouts[0]?.status).toBe('needs_review')
+
+    db.event.fee_cents = 2500
+    db.checkouts[0]!.status = 'superseded'
+    await applySquarePaymentWebhook(
+      admin,
+      parseSquareWebhookEvent(JSON.parse(paymentBody()))!
+    )
+    expect(db.checkouts[0]?.status).toBe('needs_review')
+
+    db.checkouts[0]!.status = 'paid'
+    ticketMail.confirmEventAdmission.mockClear()
+    await applySquarePaymentWebhook(
+      admin,
+      parseSquareWebhookEvent(JSON.parse(paymentBody()))!
+    )
+    expect(db.checkouts[0]?.status).toBe('paid')
+    expect(ticketMail.confirmEventAdmission).not.toHaveBeenCalled()
+
+    db.checkouts[0]!.status = 'pending'
+    db.event.payment_provider = 'stripe'
+    await applySquarePaymentWebhook(
+      admin,
+      parseSquareWebhookEvent(JSON.parse(paymentBody()))!
+    )
+    expect(db.checkouts[0]?.status).toBe('needs_review')
+    expect(ticketMail.confirmEventAdmission).not.toHaveBeenCalled()
+  })
+
+  it('deactivates Square checkouts immediately after the event fee, provider, or status is saved', () => {
+    const actions = readFileSync(
+      resolve(process.cwd(), 'app/(club)/events/actions.ts'),
+      'utf8'
+    )
+    const expiry = readFileSync(
+      resolve(process.cwd(), 'lib/square/guest-hold-expiry.ts'),
+      'utf8'
+    )
+    const updateEvent = actions.slice(actions.indexOf('export async function updateEvent'))
+    const saveIndex = updateEvent.indexOf('deactivateSquareCheckoutsAfterEventSave')
+    const sponsorIndex = updateEvent.indexOf('replaceEventSponsors')
+    expect(saveIndex).toBeGreaterThan(-1)
+    expect(sponsorIndex).toBeGreaterThan(saveIndex)
+    expect(actions).toContain('if (deactivated.error) return { error: deactivated.error }')
+    expect(actions).toContain('Could not deactivate pending Square checkouts.')
+    expect(expiry).toContain('Could not load pending Square checkouts.')
+    expect(expiry).toContain('Could not deactivate a pending Square checkout.')
+    const sql = readFileSync(
+      resolve(
+        process.cwd(),
+        'supabase/migrations/20261226220000_square_community_event_tickets.sql'
+      ),
+      'utf8'
+    )
+    expect(sql).toContain('square_order_id text,')
+    expect(sql).not.toContain('square_order_id text not null')
   })
 })
