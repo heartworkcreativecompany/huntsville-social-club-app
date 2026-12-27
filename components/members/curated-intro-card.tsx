@@ -37,8 +37,7 @@ export default function CuratedIntroCard() {
           <h2 className="text-display mt-3 text-2xl font-semibold">Curated Intro</h2>
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
             Tell us who you&apos;re hoping to meet. Our hosts hand-match members for
-            mixers, speed dating, and one-on-one intros that feel natural — not
-            awkward.
+            mixers and one-on-one intros that feel natural — not awkward.
           </p>
         </div>
         <div className="flex shrink-0 flex-col items-stretch gap-2 sm:items-end">

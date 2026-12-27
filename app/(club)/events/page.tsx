@@ -180,7 +180,7 @@ export default async function EventsPage() {
       <PageHeader
         eyebrow="Nights out"
         title="Events"
-        description="Mixers, speed dating, and curated socials worth showing up for."
+        description="Curated mixers, game nights, and local experiences worth showing up for."
       />
 
       {error ? (
